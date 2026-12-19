@@ -16,6 +16,7 @@ import { Scanner } from "./Scanner";
 
 export type AddMode = "library" | "wishlist";
 type EntryMode = "code" | "name";
+type ManualOrigin = "code" | "name";
 
 type RapidStatus = "pending" | "added" | "not_found" | "error";
 
@@ -94,6 +95,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
   const [preview, setPreview] = useState<LookupSuccess | null>(null);
   const [previewFields, setPreviewFields] = useState<PreviewFields>(EMPTY_PREVIEW);
   const [manual, setManual] = useState<ManualDraft | null>(null);
+  const [manualOrigin, setManualOrigin] = useState<ManualOrigin>("code");
   const [scanning, setScanning] = useState(false);
   const [entryMode, setEntryMode] = useState<EntryMode>("code");
   const [searchQuery, setSearchQuery] = useState("");
@@ -240,6 +242,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
       condition: "",
       notes: "",
     });
+    setManualOrigin("code");
   }
 
   function clearSearch() {
@@ -254,6 +257,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     setPreview(null);
     setPreviewFields(EMPTY_PREVIEW);
     setManual(null);
+    setManualOrigin("code");
     setError(null);
     setSearchQuery("");
     clearSearch();
@@ -264,8 +268,21 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     setError(null);
     setPreview(null);
     setManual(null);
+    setManualOrigin("code");
     setScanning(false);
     clearSearch();
+  }
+
+  function openManualFromName(name: string) {
+    setManual({
+      code: "",
+      title: name,
+      platform: canonicalizePlatform(searchPlatform) ?? "",
+      ownership: "physical",
+      condition: "",
+      notes: "",
+    });
+    setManualOrigin("name");
   }
 
   async function runSearch(event: FormEvent<HTMLFormElement>) {
@@ -280,12 +297,14 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     setSearchResults([]);
     setSearchSource(null);
     setSelected(null);
+    setManual(null);
+    setManualOrigin("code");
     try {
       const res = await api.searchGames(query, searchPlatform || undefined);
       setSearchResults(res.results);
       setSearchSource(res.source);
       if (res.results.length === 0) {
-        setError("Cap coincidència. Prova un altre títol o afegeix-lo pel codi de barres.");
+        openManualFromName(query);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "No s'ha pogut cercar el joc");
@@ -377,6 +396,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           condition: "",
           notes: "",
         });
+        setManualOrigin("code");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "No s'ha pogut consultar el codi");
@@ -1034,13 +1054,23 @@ export function AddGame({ mode = "library", onAdded }: Props) {
         <form className="result-card manual-card" onSubmit={submitManual}>
           <div className="result-head">
             <div>
-              <p className="eyebrow">Codi desconegut</p>
-              <h3 className="result-title">Afegir manualment</h3>
-              <p className="result-sub">
-                No hem trobat <span className="mono">{manual.code || "aquest codi"}</span> al
-                catàleg local ni als proveïdors. Omple les dades i es guardarà com a entrada
-                verificada{isWishlist ? " a la teva llista de desitjos" : ""}.
+              <p className="eyebrow">
+                {manualOrigin === "name" ? "Cap coincidència" : "Codi desconegut"}
               </p>
+              <h3 className="result-title">Afegir manualment</h3>
+              {manualOrigin === "name" ? (
+                <p className="result-sub">
+                  No hem trobat cap joc per aquest nom. El títol ja està omplert amb la
+                  cerca; el pots editar i completar la resta de dades. Es guardarà com a
+                  entrada{isWishlist ? " a la teva llista de desitjos" : " a la biblioteca"}.
+                </p>
+              ) : (
+                <p className="result-sub">
+                  No hem trobat <span className="mono">{manual.code || "aquest codi"}</span>{" "}
+                  al catàleg local ni als proveïdors. Omple les dades i es guardarà com a
+                  entrada verificada{isWishlist ? " a la teva llista de desitjos" : ""}.
+                </p>
+              )}
             </div>
           </div>
 

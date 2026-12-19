@@ -285,7 +285,9 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
   títol, la plataforma i la regió resolts, i la cerca per nom també admet serials.
   - Pestanya **Per nom**: cerca per títol (i plataforma opcional); resultats de LaunchBox
     offline primer i IGDB com a fallback; selecció del candidat, tria de plataforma
-    (totes les del joc o la de LaunchBox), format/condició/notes i alta sense GTIN.
+    (totes les del joc o la de LaunchBox), format/condició/notes i alta sense GTIN. Si no
+    hi ha cap coincidència, s'obre l'alta manual amb el nom cercat precarregat i editable
+    (i la plataforma del filtre, si n'hi ha).
 - **Llista de desitjos**:
   - Agrupada per plataformes, amb xips de filtre per plataforma i comptadors.
   - Permet moure un joc d'una plataforma a una altra des del mateix desitjos.
@@ -304,7 +306,8 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
     sense `BarcodeDetector`; llegeix EAN-13, EAN-8, UPC-A i UPC-E.
   - Requereix HTTPS (o `localhost`) i permís de càmera; la CSP/Permissions-Policy ja
     permeten `camera=(self)`. Si tot falla, queda l'entrada manual.
-- Si el codi no es troba, formulari d'alta manual amb el codi precarregat.
+- Si el codi no es troba, formulari d'alta manual amb el codi precarregat; si no es troba
+  cap joc per nom, amb el títol precarregat i editable.
 - **Editar joc**: botó ✎ a cada targeta de biblioteca i desitjos. Obre un diàleg per
   editar títol, plataforma, format/estat/condició (biblioteca) i notes. En desar es
   torna a cercar el títol a LaunchBox i, si no hi és, a IGDB; si no es troba a cap de les
