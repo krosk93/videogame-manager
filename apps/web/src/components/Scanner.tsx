@@ -4,14 +4,17 @@ import type { DecodeHintType } from "@zxing/library";
 
 interface Props {
   active: boolean;
-  onDetected: (code: string) => void;
+  continuous?: boolean;
+  onDetected: (code: string) => void | Promise<void>;
   onClose: () => void;
 }
 
 const CAMERA_ERROR =
   "No s'ha pogut obrir la càmera. Cal permís i un context segur (HTTPS o localhost).";
+const SUCCESS_COOLDOWN_MS = 700;
+const DUPLICATE_WINDOW_MS = 3000;
 
-export function Scanner({ active, onDetected, onClose }: Props) {
+export function Scanner({ active, continuous = false, onDetected, onClose }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const callbackRef = useRef(onDetected);
   callbackRef.current = onDetected;
@@ -22,20 +25,49 @@ export function Scanner({ active, onDetected, onClose }: Props) {
     if (!active) return;
 
     let cancelled = false;
-    let detected = false;
+    let singleDone = false;
     let stream: MediaStream | null = null;
     let zxingControls: IScannerControls | null = null;
     let timer: number | undefined;
+    let resumeTimer: number | undefined;
+    let lastCode = "";
+    let lastAt = 0;
+    let paused = false;
 
     if (!navigator.mediaDevices?.getUserMedia) {
       setError(CAMERA_ERROR);
       return;
     }
 
-    function report(digits: string) {
-      if (cancelled || detected) return;
-      detected = true;
-      callbackRef.current(digits);
+    /** Returns true when the scanner should stop after this detection. */
+    async function dispatch(digits: string): Promise<boolean> {
+      if (cancelled) return true;
+      if (continuous) {
+        const now = Date.now();
+        if (digits === lastCode && now - lastAt < DUPLICATE_WINDOW_MS) return false;
+        lastCode = digits;
+        lastAt = now;
+        paused = true;
+        window.clearTimeout(resumeTimer);
+        resumeTimer = window.setTimeout(() => {
+          paused = false;
+        }, SUCCESS_COOLDOWN_MS);
+        try {
+          await callbackRef.current(digits);
+        } catch {
+          // The parent handles errors and keeps scanning.
+        }
+        return false;
+      }
+
+      if (singleDone) return true;
+      singleDone = true;
+      try {
+        await callbackRef.current(digits);
+      } catch {
+        // Ignore callback errors.
+      }
+      return true;
     }
 
     async function startNative(): Promise<void> {
@@ -59,21 +91,27 @@ export function Scanner({ active, onDetected, onClose }: Props) {
       await video.play();
 
       const tick = async () => {
-        if (cancelled || !video) return;
+        if (cancelled || singleDone) return;
+        if (paused) {
+          timer = window.setTimeout(() => void tick(), 120);
+          return;
+        }
         try {
           const codes = await detector.detect(video);
           const value = codes.find((candidate) => candidate.rawValue)?.rawValue;
           if (value) {
             const digits = value.replace(/\D/g, "");
             if (digits) {
-              report(digits);
+              const stop = await dispatch(digits);
+              if (stop || cancelled) return;
+              timer = window.setTimeout(() => void tick(), SUCCESS_COOLDOWN_MS);
               return;
             }
           }
         } catch {
           // Ignore transient frame decoding errors.
         }
-        timer = window.setTimeout(() => void tick(), 250);
+        timer = window.setTimeout(() => void tick(), 200);
       };
       void tick();
     }
@@ -95,8 +133,8 @@ export function Scanner({ active, onDetected, onClose }: Props) {
       hints.set(HintType.TRY_HARDER, true);
 
       const reader = new BrowserMultiFormatReader(hints, {
-        delayBetweenScanAttempts: 250,
-        delayBetweenScanSuccess: 500,
+        delayBetweenScanAttempts: 150,
+        delayBetweenScanSuccess: 250,
       });
 
       const controls = await reader.decodeFromConstraints(
@@ -110,11 +148,14 @@ export function Scanner({ active, onDetected, onClose }: Props) {
         },
         video,
         (result, _decodeError, scanControls) => {
-          if (!result || cancelled || detected) return;
+          if (!result || cancelled || singleDone || paused) return;
           const digits = result.getText().replace(/\D/g, "");
           if (!digits) return;
-          scanControls.stop();
-          report(digits);
+          if (!continuous) {
+            singleDone = true;
+            scanControls.stop();
+          }
+          void dispatch(digits);
         },
       );
 
@@ -150,6 +191,7 @@ export function Scanner({ active, onDetected, onClose }: Props) {
     return () => {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
+      if (resumeTimer !== undefined) window.clearTimeout(resumeTimer);
       stream?.getTracks().forEach((track) => track.stop());
       try {
         zxingControls?.stop();
@@ -157,7 +199,7 @@ export function Scanner({ active, onDetected, onClose }: Props) {
         // Ignore cleanup errors.
       }
     };
-  }, [active]);
+  }, [active, continuous]);
 
   if (!active) return null;
 
@@ -172,7 +214,11 @@ export function Scanner({ active, onDetected, onClose }: Props) {
           {error}
         </p>
       ) : (
-        <p className="hint">Apunta la càmera al codi de barres de la caixa i mantén-lo dins el marc.</p>
+        <p className="hint">
+          {continuous
+            ? "Escaneig ràpid actiu: apunta la càmera al següent codi sense tancar-la."
+            : "Apunta la càmera al codi de barres de la caixa i mantén-lo dins el marc."}
+        </p>
       )}
       <button type="button" className="btn ghost" onClick={onClose}>
         Tancar escàner

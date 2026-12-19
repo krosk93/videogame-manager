@@ -1,18 +1,45 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   api,
+  ApiError,
   type GameMetadataCandidate,
   type LibraryItem,
   type LookupSuccess,
   type Ownership,
   type WishlistItem,
 } from "../api";
+import { initBeep, playBeep } from "../beep";
 import { CONDITIONS, PLATFORMS } from "../constants";
 import { coverStyle, initials } from "../format";
 import { Scanner } from "./Scanner";
 
 export type AddMode = "library" | "wishlist";
 type EntryMode = "code" | "name";
+
+type RapidStatus = "pending" | "added" | "not_found" | "error";
+
+interface RapidEntry {
+  key: string;
+  code: string;
+  status: RapidStatus;
+  title: string | null;
+  subtitle: string;
+}
+
+interface RapidJob {
+  key: string;
+  code: string;
+  ownership: Ownership;
+}
+
+interface RapidCounts {
+  pending: number;
+  added: number;
+  notFound: number;
+  errors: number;
+}
+
+const EMPTY_RAPID_COUNTS: RapidCounts = { pending: 0, added: 0, notFound: 0, errors: 0 };
 
 function sourceLabel(source: string): string {
   if (source === "launchbox") return "LaunchBox offline";
@@ -73,6 +100,144 @@ export function AddGame({ mode = "library", onAdded }: Props) {
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState<GameMetadataCandidate | null>(null);
   const [selectedPlatform, setSelectedPlatform] = useState("");
+  const [rapidMode, setRapidMode] = useState(false);
+  const [rapidOwnership, setRapidOwnership] = useState<Ownership>("physical");
+  const [rapidFeed, setRapidFeed] = useState<RapidEntry[]>([]);
+  const [rapidCounts, setRapidCounts] = useState<RapidCounts>(EMPTY_RAPID_COUNTS);
+  const [rapidProcessing, setRapidProcessing] = useState(false);
+  const rapidQueueRef = useRef<RapidJob[]>([]);
+  const rapidProcessingRef = useRef(false);
+
+  function clearRapidSession() {
+    if (rapidProcessingRef.current) return;
+    rapidQueueRef.current = [];
+    setRapidFeed([]);
+    setRapidCounts(EMPTY_RAPID_COUNTS);
+  }
+
+  function handleRapidModeChange(checked: boolean) {
+    setRapidMode(checked);
+    setScanning(false);
+    setError(null);
+  }
+
+  async function processRapidQueue() {
+    if (rapidProcessingRef.current) return;
+    rapidProcessingRef.current = true;
+    setRapidProcessing(true);
+    try {
+      while (rapidQueueRef.current.length > 0) {
+        const job = rapidQueueRef.current.shift();
+        if (!job) break;
+        try {
+          const res = await api.addByCode({ code: job.code, ownership: job.ownership });
+          onAdded(res.item);
+          setRapidFeed((previous) =>
+            previous.map((entry) =>
+              entry.key === job.key
+                ? {
+                    ...entry,
+                    status: "added" as const,
+                    title: res.item.game.name,
+                    subtitle: `${res.item.platform} · ${
+                      res.item.ownership === "physical" ? "Físic" : "Digital"
+                    }`,
+                  }
+                : entry,
+            ),
+          );
+          setRapidCounts((previous) => ({
+            ...previous,
+            pending: Math.max(0, previous.pending - 1),
+            added: previous.added + 1,
+          }));
+          playBeep("success");
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "LOOKUP_NOT_FOUND") {
+            setRapidFeed((previous) =>
+              previous.map((entry) =>
+                entry.key === job.key
+                  ? { ...entry, status: "not_found", title: null, subtitle: "Codi no trobat" }
+                  : entry,
+              ),
+            );
+            setRapidCounts((previous) => ({
+              ...previous,
+              pending: Math.max(0, previous.pending - 1),
+              notFound: previous.notFound + 1,
+            }));
+          } else {
+            const message = err instanceof Error ? err.message : "Error en afegir el joc";
+            setRapidFeed((previous) =>
+              previous.map((entry) =>
+                entry.key === job.key
+                  ? { ...entry, status: "error", title: null, subtitle: message }
+                  : entry,
+              ),
+            );
+            setRapidCounts((previous) => ({
+              ...previous,
+              pending: Math.max(0, previous.pending - 1),
+              errors: previous.errors + 1,
+            }));
+          }
+          playBeep("error");
+        }
+      }
+    } finally {
+      rapidProcessingRef.current = false;
+      setRapidProcessing(false);
+    }
+  }
+
+  function handleRapidDetected(code: string) {
+    const key = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const job: RapidJob = { key, code, ownership: rapidOwnership };
+    rapidQueueRef.current.push(job);
+    setRapidFeed((previous) =>
+      [
+        { key, code, status: "pending" as const, title: null, subtitle: "Processant…" },
+        ...previous,
+      ].slice(0, 60),
+    );
+    setRapidCounts((previous) => ({ ...previous, pending: previous.pending + 1 }));
+    void processRapidQueue();
+  }
+
+  function toggleScanning() {
+    if (scanning) {
+      setScanning(false);
+      return;
+    }
+    if (rapidMode) {
+      initBeep();
+      if (rapidCounts.pending === 0 && !rapidProcessing) {
+        rapidQueueRef.current = [];
+        setRapidFeed([]);
+        setRapidCounts(EMPTY_RAPID_COUNTS);
+      }
+      setPreview(null);
+      setManual(null);
+      setError(null);
+    }
+    setScanning(true);
+  }
+
+  function openManualFromRapid(code: string) {
+    setScanning(false);
+    setEntryMode("code");
+    setCode(code);
+    setPreview(null);
+    setError(null);
+    setManual({
+      code,
+      title: "",
+      platform: "",
+      ownership: rapidOwnership,
+      condition: "",
+      notes: "",
+    });
+  }
 
   function clearSearch() {
     setSearchResults([]);
@@ -330,7 +495,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                 <button
                   type="button"
                   className={`btn ghost scan-btn ${scanning ? "active" : ""}`}
-                  onClick={() => setScanning((value) => !value)}
+                  onClick={toggleScanning}
                   disabled={busy}
                   aria-pressed={scanning}
                 >
@@ -349,18 +514,115 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                 Accepta EAN-13, UPC-A, EAN-8 i GTIN-14. Primer es consulta el catàleg local
                 compartit; només si no hi és es crida al proveïdor extern.
               </p>
+              <div className="scan-options">
+                <label className="check-inline">
+                  <input
+                    type="checkbox"
+                    checked={rapidMode}
+                    onChange={(event) => handleRapidModeChange(event.target.checked)}
+                    disabled={busy}
+                  />
+                  <span>Escaneig ràpid (afegeix sol i continua amb el següent)</span>
+                </label>
+                {rapidMode ? (
+                  <label className="scan-format" htmlFor={`rapid-ownership-${mode}`}>
+                    <span className="label">Format</span>
+                    <select
+                      id={`rapid-ownership-${mode}`}
+                      className="input compact"
+                      value={rapidOwnership}
+                      onChange={(event) =>
+                        setRapidOwnership(event.target.value as Ownership)
+                      }
+                      disabled={busy}
+                    >
+                      <option value="physical">Físic</option>
+                      <option value="digital">Digital</option>
+                    </select>
+                  </label>
+                ) : null}
+              </div>
             </div>
           </form>
 
           <Scanner
             active={scanning}
+            continuous={rapidMode}
             onClose={() => setScanning(false)}
             onDetected={(detected) => {
+              if (rapidMode) {
+                handleRapidDetected(detected);
+                return;
+              }
               setScanning(false);
               setCode(detected);
               void runLookup(detected);
             }}
           />
+
+          {rapidMode && (scanning || rapidFeed.length > 0) ? (
+            <div className="scan-session" aria-live="polite">
+              <div className="scan-session-head">
+                <div>
+                  <p className="eyebrow">Escaneig ràpid</p>
+                  <strong>
+                    {rapidCounts.added} {rapidCounts.added === 1 ? "afegit" : "afegits"}
+                  </strong>
+                  <span className="scan-session-counts">
+                    {rapidCounts.pending > 0 ? ` · ${rapidCounts.pending} pendents` : ""}
+                    {rapidCounts.notFound > 0 ? ` · ${rapidCounts.notFound} no trobats` : ""}
+                    {rapidCounts.errors > 0 ? ` · ${rapidCounts.errors} errors` : ""}
+                  </span>
+                </div>
+                {!scanning && rapidCounts.pending === 0 && !rapidProcessing ? (
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    onClick={clearRapidSession}
+                  >
+                    Netejar
+                  </button>
+                ) : null}
+              </div>
+              {rapidFeed.length === 0 ? (
+                <p className="hint">
+                  Esperant el primer codi… Cada lectura s'afegeix sola i la càmera continua
+                  oberta per al següent.
+                </p>
+              ) : (
+                <ul className="scan-feed">
+                  {rapidFeed.map((entry) => (
+                    <li key={entry.key} className={`scan-feed-item ${entry.status}`}>
+                      <span className="scan-feed-status">
+                        {entry.status === "pending"
+                          ? "…"
+                          : entry.status === "added"
+                            ? "Afegit"
+                            : entry.status === "not_found"
+                              ? "No trobat"
+                              : "Error"}
+                      </span>
+                      <span className="scan-feed-body">
+                        <strong>{entry.title ?? entry.code}</strong>
+                        <small>
+                          {entry.title ? `${entry.code} · ${entry.subtitle}` : entry.subtitle}
+                        </small>
+                      </span>
+                      {entry.status === "not_found" ? (
+                        <button
+                          type="button"
+                          className="btn ghost small"
+                          onClick={() => openManualFromRapid(entry.code)}
+                        >
+                          Manual
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
         </>
       ) : (
         <>

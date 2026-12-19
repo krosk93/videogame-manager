@@ -278,6 +278,17 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 - **Indicador de font de metadata**: cada targeta mostra una etiqueta **LaunchBox**,
   **IGDB** o **Cap** segons d'on s'han obtingut les dades del joc (també a la pàgina
   pública i al diàleg d'edició).
+- **Escaneig ràpid** (per a col·leccions grans):
+  - Casella **Escaneig ràpid** dins del mode “Codi de barres”; tria el format per defecte
+    (Físic/Digital).
+  - La càmera queda oberta i el lector encadena un codi rere un altre; cada lectura
+    s’afegeix sola a la biblioteca o als desitjos.
+  - Cua seqüencial en segon pla: la càmera no s’espera a la resposta de l’API; el
+    processament es fa un per un per no saturar el proveïdor.
+  - Feed en directe amb pendents / afegits / no trobats / errors, comptador de sessió,
+    botó **Manual** per als codis no trobats i botó **Netejar** en acabar.
+  - Beep de confirmació/error (Web Audio) i cooldown de 700 ms; el mateix codi s’ignora
+    durant 3 s per evitar dobles lectures.
 - **Mòbil**:
   - Breakpoints a 1080/900/680/380 px: graella a una columna, barra superior amb
     pestanyes a la segona línia, targetes a amplada completa en pantalles molt petites.
