@@ -21,6 +21,7 @@ COPY packages/providers/package.json packages/providers/package.json
 
 RUN pnpm install --frozen-lockfile --filter "@vgm/web..."
 
+COPY packages/providers packages/providers
 COPY apps/web apps/web
 RUN pnpm --filter @vgm/web build
 
