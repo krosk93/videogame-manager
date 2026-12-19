@@ -1,0 +1,206 @@
+import { useMemo, useState } from "react";
+import type { LibraryItem } from "../api";
+import { coverStyle, initials } from "../format";
+
+interface Props {
+  items: LibraryItem[];
+  loading: boolean;
+  error?: string | null;
+  onDelete: (id: string) => Promise<void>;
+}
+
+export function Library({ items, loading, error, onDelete }: Props) {
+  const [filter, setFilter] = useState("");
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const stats = useMemo(
+    () => ({
+      total: items.length,
+      physical: items.filter((item) => item.ownership === "physical").length,
+      digital: items.filter((item) => item.ownership === "digital").length,
+      games: new Set(items.map((item) => item.game.id)).size,
+    }),
+    [items],
+  );
+
+  const visible = useMemo(() => {
+    const query = filter.trim().toLowerCase();
+    if (!query) return items;
+    return items.filter((item) =>
+      [
+        item.game.name,
+        item.product?.title ?? "",
+        item.platform,
+        item.condition ?? "",
+        item.notes ?? "",
+        item.product?.gtin ?? "",
+      ].some((value) => value.toLowerCase().includes(query)),
+    );
+  }, [items, filter]);
+
+  async function handleDelete(item: LibraryItem) {
+    if (deletingId) return;
+    const ok = window.confirm(`Eliminar "${item.game.name}" de la biblioteca?`);
+    if (!ok) return;
+    setDeletingId(item.id);
+    setDeleteError(null);
+    try {
+      await onDelete(item.id);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "No s'ha pogut eliminar");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <section className="panel library-panel" aria-labelledby="library-title">
+      <div className="panel-head library-head">
+        <div>
+          <p className="eyebrow">Col·lecció</p>
+          <h2 id="library-title" className="panel-title">
+            La meva biblioteca
+          </h2>
+        </div>
+        <div className="stats" aria-label="Resum de la biblioteca">
+          <div className="stat">
+            <span className="stat-value">{stats.total}</span>
+            <span className="stat-label">jocs</span>
+          </div>
+          <div className="stat">
+            <span className="stat-value">{stats.games}</span>
+            <span className="stat-label">títols</span>
+          </div>
+          <div className="stat">
+            <span className="stat-value">{stats.physical}</span>
+            <span className="stat-label">físics</span>
+          </div>
+          <div className="stat">
+            <span className="stat-value">{stats.digital}</span>
+            <span className="stat-label">digitals</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="library-tools">
+        <input
+          className="input search-input"
+          type="search"
+          placeholder="Filtrar per títol, plataforma, notes o codi…"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+          aria-label="Filtrar biblioteca"
+        />
+      </div>
+
+      {error ? (
+        <div className="error-banner" role="alert">
+          {error}
+        </div>
+      ) : null}
+      {deleteError ? (
+        <div className="error-banner" role="alert">
+          {deleteError}
+        </div>
+      ) : null}
+
+      {loading ? (
+        <div className="items-grid" aria-busy="true" aria-label="Carregant biblioteca">
+          {Array.from({ length: 4 }).map((_, index) => (
+            <div key={index} className="game-card skeleton-card">
+              <div className="cover skeleton" />
+              <div className="card-body">
+                <div className="skeleton-line skeleton" />
+                <div className="skeleton-line short skeleton" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <div className="empty">
+          <div className="empty-icon" aria-hidden="true">
+            🎮
+          </div>
+          <h3 className="empty-title">Encara no hi ha cap joc</h3>
+          <p className="empty-text">
+            Escaneja o escriu un EAN/UPC per afegir el primer joc físic. Si el codi no és
+            al catàleg, el podràs donar d'alta manualment.
+          </p>
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="empty">
+          <h3 className="empty-title">Cap coincidència</h3>
+          <p className="empty-text">Prova amb un altre text de cerca.</p>
+        </div>
+      ) : (
+        <div className="items-grid">
+          {visible.map((item) => {
+            const deleting = deletingId === item.id;
+            return (
+              <article key={item.id} className={`game-card ${deleting ? "removing" : ""}`}>
+                <div className="cover" style={coverStyle(item.game.coverUrl, item.game.id)}>
+                  {item.game.coverUrl ? (
+                    <img src={item.game.coverUrl} alt="" loading="lazy" />
+                  ) : (
+                    <span className="cover-initials">{initials(item.game.name)}</span>
+                  )}
+                </div>
+                <div className="card-body">
+                  <div className="card-head">
+                    <h3 className="card-title" title={item.game.name}>
+                      {item.game.name}
+                    </h3>
+                    <button
+                      type="button"
+                      className="icon-btn danger"
+                      onClick={() => void handleDelete(item)}
+                      disabled={Boolean(deletingId)}
+                      aria-label={`Eliminar ${item.game.name}`}
+                      title="Eliminar de la biblioteca"
+                    >
+                      {deleting ? "…" : "✕"}
+                    </button>
+                  </div>
+                  {item.product && item.product.title !== item.game.name ? (
+                    <p className="alt-title">{item.product.title}</p>
+                  ) : null}
+
+                  <div className="badges">
+                    <span className={`badge ${item.ownership === "physical" ? "physical" : "digital"}`}>
+                      {item.ownership === "physical" ? "Físic" : "Digital"}
+                    </span>
+                    <span className="badge platform">{item.platform}</span>
+                    {item.condition ? (
+                      <span className="badge subtle">{item.condition}</span>
+                    ) : null}
+                    {item.product?.verified ? (
+                      <span className="badge verified">Verificat</span>
+                    ) : null}
+                    {item.game.genres.slice(0, 2).map((genre) => (
+                      <span key={genre} className="badge subtle">
+                        {genre}
+                      </span>
+                    ))}
+                  </div>
+
+                  {item.product ? (
+                    <p className="meta-line">
+                      <span className="mono">{item.product.gtin}</span>
+                      {item.product.region ? ` · ${item.product.region}` : ""}
+                      {item.product.edition ? ` · ${item.product.edition}` : ""}
+                    </p>
+                  ) : (
+                    <p className="meta-line">Entrada manual sense codi de barres</p>
+                  )}
+
+                  {item.notes ? <p className="notes">{item.notes}</p> : null}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

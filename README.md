@@ -1,0 +1,382 @@
+# GameShelf — gestor de videojocs físics i digitals
+
+MVP d'API + client web multi-usuari per unificar la biblioteca de videojocs. Afegeix jocs
+físics per EAN/UPC amb **cache-first** (catàleg global a SQLite) i deixa preparada la base
+per connectar comptes digitals (Steam, GOG, Epic, consola…).
+
+## Stack
+
+- **Monorepo**: pnpm workspaces + TypeScript 5.9.
+- **API**: Fastify 5.
+- **Base de dades**: SQLite amb `better-sqlite3` + Drizzle ORM. Fitxer local, WAL,
+  `cache_size = 16 MB`, `synchronous = NORMAL`. Sense contenidor ni Postgres.
+- **Web**: React 19 + Vite 7. CSS propi, sense llibreria de UI.
+- **Proveïdors EAN**: UPCitemdb (trial gratuït per defecte) + Barcode Report, Vault,
+  EAN-Search i Barcode Lookup (opcionals amb clau).
+- **Metadata (per prioritat)**:
+  1. **LaunchBox offline** (obligatori al repositori local un cop sincronitzat): catàleg
+     SQLite importat de `Metadata.zip`.
+  2. **IGDB** via Twitch OAuth (opcional): només s'usa si LaunchBox no té el joc o si no
+     s'ha importat el catàleg.
+
+### Per què SQLite
+
+- Un sol fitxer (`data/videogames.db`), RAM baixa i controlada.
+- Multi-usuari sobre una instància API: molts lectors concurrents amb WAL i escriptures
+  serialitzades (suficient per a aquesta càrrega).
+- Catàleg compartit global: `games`, `products` i `lookup_cache` no són per usuari.
+- Camí d'escalada si calgués: mateix dialecte a Turso/libSQL o Cloudflare D1, o migrar a
+  Postgres més endavant. Drizzle manté el canvi acotat.
+
+## Arrencar
+
+Requisits: Node 22+ i pnpm 11+.
+
+```bash
+pnpm install
+pnpm launchbox:sync   # baixa Metadata.zip (si cal) i construeix data/launchbox/launchbox.db (~230 MB)
+pnpm dev
+```
+
+`pnpm launchbox:sync` triga menys d'un minut i és idempotent; `--refresh` força tornar a
+baixar el ZIP. Si `data/launchbox/launchbox.db` ja existeix, l'API el detecta en arrencar
+i el torna a obrir automàticament quan el fitxer canvia (no cal reiniciar si només s'ha
+refet el catàleg, tot i que reiniciar és el més segur).
+
+- Web: <http://localhost:5173>
+- API: <http://127.0.0.1:3001>
+- El client Vite fa proxy de `/api` cap a l'API.
+
+Opcionalment:
+
+```bash
+cp .env.example .env
+```
+
+Altres ordres:
+
+```bash
+pnpm test        # tests de providers + API (SQLite en memòria, sense xarxa)
+pnpm typecheck   # tsc --noEmit a tots els paquets
+pnpm build       # typecheck + build de producció de la web
+pnpm dev:api     # només API
+pnpm dev:web     # només web
+```
+
+La primera arrencada crea `data/videogames.db` i carrega el catàleg inicial. Esborra el
+fitxer per reiniciar-lo.
+
+## Codis EAN/UPC inicials
+
+El catàleg arrenca amb els codis verificats durant l'spike. Es resolen **sense cap crida
+externa**:
+
+| Codi | Format | Joc | Plataforma | Notes |
+| --- | --- | --- | --- | --- |
+| `5021290092723` | EAN-13 | Forspoken | PlayStation 5 | Confirmat en botigues |
+| `5030917245886` | EAN-13 | Call of Duty: Black Ops 4 | Xbox One | Identificat pel propietari del projecte |
+| `045496332716` | UPC-A | Donkey Kong Country: Tropical Freeze | Wii U | UPCitemdb |
+| `711719637769` | UPC-A | Tekken 5 (Platinum) | PlayStation 2 | UPCitemdb + RetroLoco |
+| `711719723929` | UPC-A | Gran Turismo | PlayStation | Go-UPC + Sumthings (UPCitemdb tenia una dada dolenta) |
+
+## Com funciona el lookup per codi de barres
+
+1. Normalitza el codi: treu espais/guions, valida el dígit de control GS1 i el converteix
+   a **GTIN-14** canònic (UPC-A 12 → `00` + codi; EAN-13 13 → `0` + codi). El GTIN-14 és
+   la clau global de cache.
+2. Busca el producte a `products` (catàleg global). Si hi és, retorna `cached: true` i no
+   truca a cap proveïdor.
+3. Si no hi és, mira `lookup_cache`:
+   - `not_found` vigent (TTL per defecte 7 dies) → retorna 404 sense cridar el proveïdor.
+   - Errors de proveïdor (429, timeout, 5xx) **no** es guarden com a `not_found`.
+4. Single-flight en memòria per GTIN: peticions concurrents del mateix codi fan una sola
+   crida externa.
+5. Cadena de proveïdors en ordre (Barcode Report → Vault → UPCitemdb → EAN-Search →
+   Barcode Lookup) → desa `game` + `product` + `lookup_cache` en una sola escriptura.
+6. Enriquiment de metadata en ordre de prioritat:
+   - **LaunchBox (offline, local)**: `Metadata.zip` (~107 MB) es converteix en
+     `data/launchbox/launchbox.db` (~230 MB): 194.147 jocs, 72.542 noms alternatius i
+     376.591 portades. La cerca és per títol normalitzat + nom alternatiu + pista de
+     plataforma; ordena primer coincidència exacta de plataforma, després títol exacte,
+     després estat `Released`. Prova `cobertura LaunchBox` amb `Call of Duty: Black Ops 4`:
+     el joc es diu `Call of Duty: Black Ops IIII` i es troba pel nom alternatiu.
+     Les portades s'enllacen a `https://images.launchbox-app.com/{file}` (regió
+     preferida configurable: `es` → `eu` → `us` → `jp`).
+   - **IGDB (fallback)**: només es crida si LaunchBox no retorna cap coincidència
+     (o si no hi ha catàleg local). Un cop un joc té `launchbox_id`, no es torna a
+     consultar cap proveïdor de metadata; si només té `igdb_id` d'una versió anterior,
+     es permet un intent d'actualitzar-lo amb LaunchBox.
+   - Si tots dos fallen o no coincideixen, el lookup continua i es reintenta com a màxim
+     cada 24 h.
+7. Si cap proveïdor el troba, la web ofereix **alta manual**. L'alta manual crea un
+   producte `source: "manual"`, `confidence: 100`, `verified: true` i sobreescriu la
+   informació existent si ja n'hi havia; també s'enriqueix amb IGDB.
+
+- **Proveïdors EAN** (cadena ordenada, només s'activen els que tenen credencials):
+  1. **Barcode Report** (`BARCODE_REPORT_API_KEY`, pla gratuït 100 lookups/mes): base de
+     dades general amb camps `media` orientats a jocs.
+  2. **Vault** by games.directory (`VAULT_API_KEY`, pla gratuït 6/min): base de dades
+     específica de videojocs físics.
+  3. **UPCitemdb** (trial gratuït, 100 req/dia, sense clau; desactivable).
+  4. **EAN-Search** (`EAN_SEARCH_TOKEN`, de pagament des d'€1).
+  5. **Barcode Lookup v3** (`BARCODE_LOOKUP_API_KEY`).
+- **IGDB** (`IGDB_CLIENT_ID` + `IGDB_CLIENT_SECRET`, Twitch OAuth client credentials):
+  enriqueix els jocs amb portada, resum, gènere, dates, desenvolupador i distribuïdor;
+  també ofereix `GET /api/igdb/search?q=…`. La cerca per títol neteja sufixos de
+  plataforma (`(sp)`, `Ps2`, `Wii U`…). Els errors o l'absència de coincidència no
+  trenquen el lookup; es reintenta com a màxim un cop cada 24 h. Un cop el joc té
+  `igdb_id`, no es torna a cridar mai.
+- Els proveïdors estan darrere la interfície `BarcodeProvider` i la cadena és fàcil
+  d'estendre.
+
+## API
+
+Totes les rutes sota `/api`. Les rutes de biblioteca, desitjos, compartició i lookup
+requereixen una **sessió amb cookie HttpOnly** (`vgm_session`); no s'accepta cap token per
+`Authorization` ni per query string. Les rutes públiques (`/public/...`, `/health`,
+`/auth/register`, `/auth/login`) no requereixen sessió.
+
+| Mètode | Ruta | Descripció |
+| --- | --- | --- |
+| GET | `/health` | Estat |
+| POST | `/auth/register` | `{ email, password, name? }` → `{ user }` + `Set-Cookie` |
+| POST | `/auth/login` | `{ email, password }` → `{ user }` + `Set-Cookie` |
+| POST | `/auth/logout` | Tanca la sessió i esborra la cookie |
+| GET | `/auth/me` | Usuari autenticat |
+| GET | `/lookup/:code` | Lookup cache-first. 404 `LOOKUP_NOT_FOUND` si no apareix; 503 `PROVIDER_UNAVAILABLE` si el proveïdor falla |
+| GET | `/igdb/search?q=…` | Cerca candidats a IGDB (requereix IGDB configurat). 503 `IGDB_NOT_CONFIGURED` si no ho està |
+| GET | `/library` | Llista els jocs de l'usuari |
+| POST | `/library/items` | `{ code, ownership?, condition?, notes?, platform? }` → resol el codi i l'afegeix |
+| POST | `/library/items/manual` | `{ title, code?, platform?, ownership?, condition?, notes? }` → alta o correcció manual |
+| PATCH | `/library/items/:id` | Actualitza `ownership`, `status`, `condition`, `notes`, `platform`, `acquiredAt` |
+| DELETE | `/library/items/:id` | Elimina un element de la biblioteca |
+| GET | `/wishlist` | Llista de desitjos + `groups` per plataforma (`?platform=` per filtrar) |
+| POST | `/wishlist/items` | `{ code, platform?, notes? }` → afegeix un joc als desitjos (409 si ja el tens o ja és a la llista) |
+| POST | `/wishlist/items/manual` | `{ title, code?, platform?, notes? }` → alta manual als desitjos |
+| PATCH | `/wishlist/items/:id` | Mou de plataforma (`platform`) o canvia `notes` |
+| DELETE | `/wishlist/items/:id` | Treu un element dels desitjos |
+| POST | `/wishlist/items/:id/acquire` | Passa el joc dels desitjos a la biblioteca (`ownership?`, `condition?`, `notes?`) |
+| GET | `/share` | Configuració de compartició `{ public, slug }` |
+| PUT | `/share` | `{ public, slug? }` → activa/desactiva la biblioteca pública o canvia el slug |
+| GET | `/public/libraries/:slug` | **Públic, sense auth.** Biblioteca pública (sense correu, notes ni desitjos) |
+
+Exemple amb cookie jar:
+
+```bash
+curl -s -c cookies.txt -X POST http://127.0.0.1:3001/api/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"jo@example.com","password":"password123","name":"Jo"}'
+
+curl -s -b cookies.txt http://127.0.0.1:3001/api/lookup/5030917245886
+
+curl -s -b cookies.txt -X POST http://127.0.0.1:3001/api/library/items \
+  -H 'Content-Type: application/json' \
+  -d '{"code":"5030917245886","ownership":"physical","condition":"Molt bo"}'
+```
+
+La cookie de sessió és `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` 30 dies i
+`Secure` quan `COOKIE_SECURE=1` o `NODE_ENV=production`. El token és aleatori (32 bytes)
+i a SQLite només se'n desa el hash SHA-256. No apareix en cap resposta JSON, URL,
+`localStorage` ni log: el logger Pino té redactats `req.headers.cookie`,
+`req.headers.authorization` i `res.headers["set-cookie"]`. El client web antic que
+guardava `vgm.token` a `localStorage` el neteja en carregar.
+
+## Estructura
+
+```
+apps/
+  api/                 Fastify API
+    src/app.ts         Rutes HTTP i DTOs
+    src/auth.ts        scrypt + cookie HttpOnly; hash SHA-256 del token a la BD
+    src/catalog.ts     Lookup cache-first, single-flight, alta manual
+    src/config.ts      Configuració i càrrega opcional de .env
+  web/                 React + Vite
+    src/components/    AuthScreen, Dashboard, AddGame, Scanner, Library
+packages/
+  db/                  Schema Drizzle, SQL de migració, seed, obertura SQLite
+  launchbox/           Importador XML→SQLite, provider offline i CLI de sincronització
+  providers/           Normalització GTIN, proveïdors EAN, IGDB, tipus de metadata
+```
+
+### Esquema de dades
+
+- `users`, `sessions` (`users` inclou `share_slug` i `library_public`)
+- `games` (joc canònic: nom, resum, portada, `igdb_id`, `launchbox_id`,
+  `metadata_source`, desenvolupador, distribuïdor, gèneres, data de llançament, ESRB,
+  `enrichment_attempted_at`)
+- `products` (release/edició identificada per GTIN: títol, plataforma, regió, edició,
+  font, confiança, verificat, payload cru)
+- `library_items` (per usuari: joc, producte opcional, plataforma, físic/digital, estat,
+  condició, notes)
+- `wishlist_items` (per usuari: joc, producte opcional, plataforma, notes; sense estat
+  de propietat)
+- `lookup_cache` (resultats positius i negatius per GTIN)
+- `external_accounts` (preparada per Steam/GOG/Epic/consola; encara sense OAuth)
+
+## Configuració
+
+Variables de `.env` (opcional; els valors per defecte funcionen):
+
+| Variable | Defecte | Notes |
+| --- | --- | --- |
+| `PORT` | `3001` | Port de l'API |
+| `HOST` | `127.0.0.1` | Interfície d'escolta |
+| `DATABASE_PATH` | `data/videogames.db` | Relatiu a l'arrel del projecte o absolut |
+| `WEB_ORIGIN` | `http://localhost:5173` | Origen permès a CORS |
+| `COOKIE_SECURE` | `1` si `NODE_ENV=production`, si no `0` | Força `Secure` a la cookie de sessió (cal HTTPS) |
+| `NEGATIVE_CACHE_TTL_DAYS` | `7` | TTL dels `not_found` |
+| `UPCITEMDB_ENABLED` | `1` | `0` per desactivar el proveïdor extern |
+| `BARCODE_REPORT_API_KEY` | — | Barcode Report v2 (opcional; 100 lookups/mes gratis) |
+| `VAULT_API_KEY` | — | Vault / games.directory (opcional; 6/min gratis) |
+| `EAN_SEARCH_TOKEN` | — | EAN-Search (opcional; de pagament) |
+| `BARCODE_LOOKUP_API_KEY` | — | Barcode Lookup v3 (opcional) |
+| `IGDB_CLIENT_ID` | — | Twitch App Client ID (opcional) |
+| `IGDB_CLIENT_SECRET` | — | Twitch App Client Secret (opcional) |
+| `LAUNCHBOX_DB_PATH` | `data/launchbox/launchbox.db` | Catàleg offline importat |
+| `LAUNCHBOX_COVER_REGION` | `es` | Preferència de regió de portada: `es`, `eu`, `us`, `jp` |
+
+## Web
+
+- Pestanyes **Biblioteca**, **Desitjos** i **Compartir** a la barra superior (amb comptadors).
+- Biblioteca amb estadístiques (jocs, títols, físics, digitals), filtre i eliminació.
+- Afegir per EAN/UPC o manualment, tant a la biblioteca com a la llista de desitjos.
+- **Llista de desitjos**:
+  - Agrupada per plataformes, amb xips de filtre per plataforma i comptadors.
+  - Permet moure un joc d'una plataforma a una altra des del mateix desitjos.
+  - Comprova duplicats (`ALREADY_WISHLISTED`) i que no tinguis ja el joc en aquella
+    plataforma (`ALREADY_OWNED`).
+  - Botó **Ja el tinc** per passar-lo a la biblioteca (esborra el desig i crea l'item).
+- **Compartir**:
+  - Activa/desactiva la biblioteca pública, amb slug personalitzable (`/u/:slug`),
+    generació automàtica (`nom-xxxxxx`) si es deixa buit, enllaç per copiar i obertura en
+    pestanya nova.
+  - La pàgina pública `/u/:slug` té vista de només lectura amb cerca, estadístiques i
+    targetes; no mostra correu, notes personals, desitjos ni dades d'adquisició.
+- Escàner de càmera amb `BarcodeDetector` (Chrome/Android i navegadors compatibles).
+  Requereix HTTPS o `localhost`. Si el navegador no ho suporta, queda l'entrada manual.
+- Si el codi no es troba, formulari d'alta manual amb el codi precarregat.
+- **Mòbil**:
+  - Breakpoints a 1080/900/680/380 px: graella a una columna, barra superior amb
+    pestanyes a la segona línia, targetes a amplada completa en pantalles molt petites.
+  - Inputs i selects a 16 px per evitar el zoom automàtic d'iOS; botons i icon-buttons
+    amb objectiu tàctil de 40–44 px.
+  - Xips de plataforma amb scroll horitzontal i `safe-area-inset` a la barra superior i
+    al peu.
+  - `overflow-x: clip` per evitar desbordaments horitzontals.
+
+### Seguretat de sessions i tokens
+
+- **Eliminat `localStorage`**: la sessió viu en una cookie `HttpOnly` que JavaScript no
+  pot llegir; el codi web només fa `fetch` amb `credentials: "same-origin"`.
+- **Cap token a la resposta**: `register`/`login` retornen només `{ user }`; el token
+  viatja només dins el `Set-Cookie`. Es rebutgen `Authorization: Bearer` i `?token=`.
+- **CSRF**: `SameSite=Lax` + CORS restringit als orígens configurats + bloqueig (`403`)
+  de peticions `POST`/`PUT`/`PATCH`/`DELETE` amb un `Origin` no permès.
+- **Logs**: Pino redacta capçaleres de cookie, `Authorization` i `Set-Cookie`; els
+  endpoints no posen mai tokens a la URL.
+- **Producció**: servir sobre HTTPS, `NODE_ENV=production` o `COOKIE_SECURE=1`, i mantenir
+  web i API al mateix origen (o afegir l'origen exacte a `WEB_ORIGIN`/CORS).
+
+## LaunchBox GamesDB (font offline prioritària)
+
+- **Sense API pública oficial.** La web té endpoints interns no documentats i limitats;
+  no es fan servir. La via oficial és `https://gamesdb.launchbox-app.com/Metadata.zip`
+  (~107 MB; conté `Metadata.xml`, `Platforms.xml`, `Files.xml`, `Mame.xml`).
+- `pnpm launchbox:sync` descarrega el ZIP si falta, extreu `Metadata.xml` en streaming
+  (SAX) i construeix `data/launchbox/launchbox.db` amb transacció massiva:
+  - `games`: 194.147 files (títol normalitzat, plataforma, data, overview, gèneres, ESRB,
+    etc.).
+  - `alternate_names`: 72.542 files.
+  - `covers`: 376.591 files (només `Box - Front`, `Box - Front - Reconstructed`,
+    `Fanart - Box - Front`, `Box - 3D`).
+- El proveïdor `LaunchBox` obre el SQLite en només lectura, detecta canvis de `mtime` i
+  no fa cap crida de xarxa per cercar; només la URL de portada apunta al CDN de LaunchBox.
+- Llicència de les dades: no explícita; `robots.txt` permet `/` amb `use=reference`.
+  Per a ús personal és raonable; abans de redistribuir o comercialitzar caldria confirmar-ho
+  amb LaunchBox.
+
+## Proves i verificació
+
+- `packages/providers`: 25 tests (normalització GTIN, dígit de control, inferència de
+  plataforma, neteja de títols, UPCitemdb, Barcode Report, Vault, EAN-Search, Barcode
+  Lookup i IGDB amb `fetch` mockejat).
+- `packages/launchbox`: 3 tests (importació XML→SQLite, noms alternatius, preferència de
+  plataforma, Stripping d'edició, tria de portada per regió i DB absent).
+- `apps/api`: 21 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
+  token, multi-usuari, cache-first, cache negativa, alta manual, prioritat LaunchBox →
+  IGDB, fallback IGDB, IGDB caigut, cerca IGDB, desitjos agrupats/moguts/duplicats/
+  convertits, compartició pública i privadesa).
+- Verificat manualment: `pnpm launchbox:sync` (194.147 jocs / 72.542 àlies / 376.591
+  portades), consultes reals de LaunchBox per als 5 codis seed, portades 200 al CDN,
+  lookup de `5030917245886` amb enriquiment LaunchBox, i flux real de desitjos +
+  biblioteca pública via `pnpm dev` (incloent `/u/:slug`).
+
+## Docker i producció
+
+Hi ha dues imatges publicades a GHCR pel workflow de GitHub Actions:
+
+- `ghcr.io/krosk93/videogame-manager-api` (API Fastify; usuari `node`, healthcheck
+  `/api/health`, porta interna 3001).
+- `ghcr.io/krosk93/videogame-manager-web` (Nginx: static build de Vite + proxy `/api`
+  cap a l'API + fallback SPA per `/u/:slug`; porta interna 8080).
+
+Arrencada amb `docker-compose.yml`:
+
+```bash
+cp .env.production.example .env   # ajusta PUBLIC_URL, COOKIE_SECURE, claus opcionals…
+docker compose pull
+docker compose up -d
+```
+
+- Web: <http://localhost:8080> (canvia `WEB_PORT` si cal).
+- Dades persistents al volum `app-data` muntat a `/data`: `videogames.db`,
+  `launchbox/launchbox.db` i `launchbox/Metadata.zip`.
+- **Primer arrencada**: l'entrypoint de l'API descarrega `Metadata.zip` (~107 MB) i
+  importa el catàleg LaunchBox dins el volum (~1–2 min). És best-effort: si falla,
+  l'API arrenca igualment. Posa `LAUNCHBOX_AUTO_SYNC=0` per saltar-ho; per refrescar el
+  catàleg més tard: `docker compose run --rm api /app/apps/api/node_modules/.bin/tsx /app/packages/launchbox/src/sync.ts --refresh`.
+- **HTTPS**: posa un reverse proxy TLS (Caddy, Traefik, Nginx…) davant de `web` i
+  configura `PUBLIC_URL=https://el-teu-domini` i `COOKIE_SECURE=1`. El proxy ha de
+  reenviar `X-Forwarded-Proto: https` i mantenir el `Host` original.
+- **Sense baixar imatges de GHCR** (desenvolupament o servidor amb codi): `docker compose up -d --build`.
+- `docker compose up -d` amb imatges locals existents no torna a construir; usa
+  `docker compose pull` per actualitzar o `IMAGE_TAG=<tag>` per fixar una versió.
+- Salut: `docker compose ps` mostra `healthy`; logs: `docker compose logs -f api web`.
+- Seguretat de la imatge web: Nginx amb `server_tokens off`, CSP (només imatges de
+  LaunchBox/IGDB i estils inline necessaris), `X-Content-Type-Options`, `X-Frame-Options`,
+  `Referrer-Policy` i `Permissions-Policy` (càmera per a l'escàner). L'API corre com a
+  usuari `node` amb `no-new-privileges`.
+- Arquitectura publicada: `linux/amd64`. Per afegir `linux/arm64`, amplia la matriu de
+  `platforms` del workflow (cal `docker/setup-qemu-action`).
+
+### GitHub Actions
+
+`.github/workflows/docker-publish.yml` s'executa en `push` a `main`, tags `v*`,
+`pull_request` i manualment. Matriu amb `api` i `web`:
+
+1. `docker/setup-buildx-action`
+2. `docker/login-action` a `ghcr.io` (només fora de PRs; `GITHUB_TOKEN` amb
+   `packages: write`)
+3. `docker/metadata-action`: tags `latest` (branca per defecte), branca, `sha-<short>`,
+   i semver per tags git
+4. `docker/build-push-action`: build i push (push desactivat en PRs), cache GHA per
+   servei
+
+## Limitacions conegudes i següents passos
+
+- **Comptes digitals**: encara no hi ha OAuth ni sincronització. Ordre recomanat:
+  Steam (OpenID + `GetOwnedGames`), després GOG; Epic/Xbox/PlayStation/Nintendo tenen
+  APIs no oficials o inexistents i s'han de tractar com a adaptadors opcionals amb risc.
+- **IGDB a la UI**: l'enriquiment és automàtic i la web ja mostra portades i gèneres;
+  falta un selector de candidats IGDB al formulari manual (l'endpoint ja existeix).
+- **Proveïdors EAN**: per activar Barcode Report / Vault / EAN-Search / Barcode Lookup
+  calen claus al `.env`. La cadena i la cache global ja estan preparades; els límits de
+  cada pla són els del proveïdor.
+- **Correcció des de la web**: el `PATCH` existeix, però la UI encara no permet editar
+  un item; l'alta manual ja permet corregir un producte existent.
+- **Producció**: TLS, cookies/headers de seguretat, rate limiting, còpia de seguretat del
+  fitxer SQLite (Litestream o similar) i migració a Turso/Postgres si es necessiten
+  diverses instàncies de l'API. En servir la web build estàtica cal fallback SPA cap a
+  `index.html` perquè `/u/:slug` funcioni en recàrregues (Vite dev ja ho fa).
+- **Compartició**: el slug és l'únic identificador públic; no hi ha contrasenya ni
+  caducitat. Es pot desactivar o canviar en qualsevol moment.

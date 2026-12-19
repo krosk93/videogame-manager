@@ -1,0 +1,85 @@
+name: videogame-manager
+
+services:
+  api:
+    image: ghcr.io/krosk93/videogame-manager-api:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3001"
+      DATABASE_PATH: /data/videogames.db
+      LAUNCHBOX_DB_PATH: /data/launchbox/launchbox.db
+      LAUNCHBOX_ZIP: /data/launchbox/Metadata.zip
+      # First boot downloads/imports the offline LaunchBox catalog (~1 min).
+      # Set to 0 to skip it and rely only on barcode providers + IGDB.
+      LAUNCHBOX_AUTO_SYNC: ${LAUNCHBOX_AUTO_SYNC:-1}
+      LAUNCHBOX_COVER_REGION: ${LAUNCHBOX_COVER_REGION:-es}
+      # Public URL of the site (browser Origin). Used for CORS + CSRF origin check.
+      WEB_ORIGIN: ${PUBLIC_URL:-http://localhost:8080}
+      # Set to 1 when the site is served over HTTPS.
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      NEGATIVE_CACHE_TTL_DAYS: ${NEGATIVE_CACHE_TTL_DAYS:-7}
+      UPCITEMDB_ENABLED: ${UPCITEMDB_ENABLED:-1}
+      BARCODE_REPORT_API_KEY: ${BARCODE_REPORT_API_KEY:-}
+      VAULT_API_KEY: ${VAULT_API_KEY:-}
+      EAN_SEARCH_TOKEN: ${EAN_SEARCH_TOKEN:-}
+      BARCODE_LOOKUP_API_KEY: ${BARCODE_LOOKUP_API_KEY:-}
+      IGDB_CLIENT_ID: ${IGDB_CLIENT_ID:-}
+      IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET:-}
+    volumes:
+      - app-data:/data
+    expose:
+      - "3001"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 180s
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  web:
+    image: ghcr.io/krosk93/videogame-manager-web:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  app-data:

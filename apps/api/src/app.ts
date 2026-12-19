@@ -1,0 +1,1075 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import Fastify, {
+  type FastifyError,
+  type FastifyReply,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from "fastify";
+import cookie from "@fastify/cookie";
+import cors from "@fastify/cors";
+import { and, desc, eq } from "drizzle-orm";
+import {
+  games,
+  libraryItems,
+  products,
+  sessions,
+  users,
+  wishlistItems,
+  type Db,
+  type GameRow,
+  type LibraryItemRow,
+  type ProductRow,
+  type UserRow,
+  type WishlistItemRow,
+} from "@vgm/db";
+import {
+  InvalidBarcodeError,
+  ProviderUnavailableError,
+  type BarcodeProvider,
+  type GameMetadataProvider,
+} from "@vgm/providers";
+import {
+  clearSessionCookie,
+  createSession,
+  getSessionToken,
+  getUserFromRequest,
+  hashPassword,
+  hashToken,
+  publicUser,
+  setSessionCookie,
+  verifyPassword,
+} from "./auth";
+import {
+  createCatalogService,
+  type LookupOutcome,
+  type LookupSuccess,
+  type ManualProductResult,
+} from "./catalog";
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
+const RESERVED_SLUGS = new Set([
+  "api",
+  "u",
+  "admin",
+  "login",
+  "register",
+  "share",
+  "library",
+  "wishlist",
+  "public",
+]);
+const OWNERSHIPS = ["physical", "digital"] as const;
+const ITEM_STATUSES = ["owned", "playing", "completed", "wishlist"] as const;
+
+type Ownership = (typeof OWNERSHIPS)[number];
+type ItemStatus = (typeof ITEM_STATUSES)[number];
+
+export interface BuildAppOptions {
+  db: Db;
+  providers: BarcodeProvider[];
+  /** Metadata providers in priority order (LaunchBox offline first, IGDB fallback). */
+  metadataProviders?: GameMetadataProvider[];
+  logger?: FastifyServerOptions["logger"];
+  negativeCacheTtlMs?: number;
+  enrichmentRetryMs?: number;
+  corsOrigins?: string[];
+  cookieSecure?: boolean;
+}
+
+function asText(value: unknown, maxLength: number): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, maxLength);
+}
+
+function parseOwnership(value: unknown, fallback: Ownership | null): Ownership | null {
+  if (value === undefined) return fallback;
+  return value === "physical" || value === "digital" ? value : null;
+}
+
+function parseStatus(value: unknown, fallback: ItemStatus | null): ItemStatus | null {
+  if (value === undefined) return fallback;
+  return (ITEM_STATUSES as readonly string[]).includes(String(value)) ? (value as ItemStatus) : null;
+}
+
+function sendCatalogError(error: unknown, reply: FastifyReply): boolean {
+  if (error instanceof InvalidBarcodeError) {
+    reply.code(400).send({ error: "INVALID_CODE", message: error.message });
+    return true;
+  }
+  if (error instanceof ProviderUnavailableError) {
+    reply.code(503).send({ error: "PROVIDER_UNAVAILABLE", message: error.message });
+    return true;
+  }
+  return false;
+}
+
+function productDto(product: ProductRow) {
+  return {
+    id: product.id,
+    gtin: product.gtin,
+    code: product.code,
+    format: product.codeFormat,
+    title: product.title,
+    platform: product.platform,
+    region: product.region,
+    edition: product.edition,
+    source: product.source,
+    confidence: product.confidence,
+    verified: product.verified,
+  };
+}
+
+function parseGenres(value: string | null): string[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function gameDto(game: GameRow) {
+  return {
+    id: game.id,
+    name: game.name,
+    summary: game.summary,
+    coverUrl: game.coverUrl,
+    igdbId: game.igdbId,
+    launchboxId: game.launchboxId,
+    metadataSource: game.metadataSource,
+    developer: game.developer,
+    publisher: game.publisher,
+    genres: parseGenres(game.genres),
+    releaseDate: game.releaseDate,
+    esrb: game.esrb,
+  };
+}
+
+function lookupDto(outcome: LookupSuccess) {
+  const { normalized, cached, product, game } = outcome;
+  return {
+    found: true as const,
+    code: normalized.code,
+    gtin: normalized.gtin,
+    format: normalized.format,
+    cached,
+    source: product.source,
+    confidence: product.confidence,
+    verified: product.verified,
+    product: productDto(product),
+    game: gameDto(game),
+  };
+}
+
+function wishlistItemDto(row: {
+  item: WishlistItemRow;
+  game: GameRow;
+  product: ProductRow | null;
+}) {
+  const { item, game, product } = row;
+  return {
+    id: item.id,
+    platform: item.platform,
+    notes: item.notes,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+    game: gameDto(game),
+    product: product ? productDto(product) : null,
+  };
+}
+
+type WishlistDto = ReturnType<typeof wishlistItemDto>;
+
+function groupWishlistItems(items: WishlistDto[]) {
+  const groups = new Map<string, WishlistDto[]>();
+  for (const item of items) {
+    const bucket = groups.get(item.platform);
+    if (bucket) bucket.push(item);
+    else groups.set(item.platform, [item]);
+  }
+  return [...groups.entries()]
+    .map(([platform, groupItems]) => ({ platform, items: groupItems }))
+    .sort((a, b) => a.platform.localeCompare(b.platform, "ca"));
+}
+
+/** Public projection: no notes, acquisition data or private account fields. */
+function publicItemDto(row: { item: LibraryItemRow; game: GameRow; product: ProductRow | null }) {
+  const dto = itemDto(row);
+  return {
+    id: dto.id,
+    platform: dto.platform,
+    ownership: dto.ownership,
+    status: dto.status,
+    condition: dto.condition,
+    createdAt: dto.createdAt,
+    game: dto.game,
+    product: dto.product
+      ? {
+          id: dto.product.id,
+          gtin: dto.product.gtin,
+          code: dto.product.code,
+          format: dto.product.format,
+          title: dto.product.title,
+          platform: dto.product.platform,
+          region: dto.product.region,
+          edition: dto.product.edition,
+          verified: dto.product.verified,
+        }
+      : null,
+  };
+}
+
+function slugifyName(name: string): string {
+  const base = name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 24);
+  return base.length >= 2 ? base : "user";
+}
+
+function itemDto(row: { item: LibraryItemRow; game: GameRow; product: ProductRow | null }) {
+  const { item, game, product } = row;
+  return {
+    id: item.id,
+    platform: item.platform,
+    ownership: item.ownership,
+    status: item.status,
+    condition: item.condition,
+    notes: item.notes,
+    acquiredAt: item.acquiredAt,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+    game: gameDto(game),
+    product: product ? productDto(product) : null,
+  };
+}
+
+export function buildApp(options: BuildAppOptions) {
+  const { db } = options;
+  const cookieSecure = options.cookieSecure ?? false;
+  const app = Fastify({ logger: options.logger ?? false });
+  const allowedOrigins = options.corsOrigins ?? [];
+  const catalog = createCatalogService({
+    db,
+    providers: options.providers,
+    metadataProviders: options.metadataProviders,
+    negativeCacheTtlMs: options.negativeCacheTtlMs,
+    enrichmentRetryMs: options.enrichmentRetryMs,
+  });
+
+  app.register(cookie);
+  app.register(cors, {
+    origin: allowedOrigins,
+    credentials: true,
+  });
+
+  // Defense in depth against cross-site state-changing requests (on top of
+  // SameSite=Lax cookies): reject browser requests whose Origin is not allowed.
+  app.addHook("onRequest", async (request, reply) => {
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return;
+    const origin = request.headers.origin;
+    if (origin && allowedOrigins.length > 0 && !allowedOrigins.includes(origin)) {
+      return reply
+        .code(403)
+        .send({ error: "FORBIDDEN_ORIGIN", message: "Origen no permès" });
+    }
+  });
+
+  app.setErrorHandler((error: FastifyError, request, reply) => {
+    const statusCode = error.statusCode ?? 500;
+    if (statusCode >= 500) {
+      request.log.error(error);
+      return reply.code(500).send({ error: "INTERNAL_ERROR", message: "Error intern del servidor" });
+    }
+    return reply.code(statusCode).send({ error: "BAD_REQUEST", message: error.message });
+  });
+
+  async function requireUser(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<FastifyReply | void> {
+    const user = getUserFromRequest(db, request);
+    if (!user) {
+      return reply.code(401).send({ error: "UNAUTHORIZED", message: "Cal iniciar sessió" });
+    }
+    request.user = user;
+  }
+
+  function loadLibraryItem(userId: string, id: string) {
+    return (
+      db
+        .select({ item: libraryItems, game: games, product: products })
+        .from(libraryItems)
+        .innerJoin(games, eq(libraryItems.gameId, games.id))
+        .leftJoin(products, eq(libraryItems.productId, products.id))
+        .where(and(eq(libraryItems.id, id), eq(libraryItems.userId, userId)))
+        .get() ?? null
+    );
+  }
+
+  function loadWishlistItem(userId: string, id: string) {
+    return (
+      db
+        .select({ item: wishlistItems, game: games, product: products })
+        .from(wishlistItems)
+        .innerJoin(games, eq(wishlistItems.gameId, games.id))
+        .leftJoin(products, eq(wishlistItems.productId, products.id))
+        .where(and(eq(wishlistItems.id, id), eq(wishlistItems.userId, userId)))
+        .get() ?? null
+    );
+  }
+
+  function loadWishlistRows(userId: string) {
+    return db
+      .select({ item: wishlistItems, game: games, product: products })
+      .from(wishlistItems)
+      .innerJoin(games, eq(wishlistItems.gameId, games.id))
+      .leftJoin(products, eq(wishlistItems.productId, products.id))
+      .where(eq(wishlistItems.userId, userId))
+      .orderBy(desc(wishlistItems.createdAt))
+      .all();
+  }
+
+  function samePlatform(a: string, b: string): boolean {
+    return a.trim().toLowerCase() === b.trim().toLowerCase();
+  }
+
+  function ownsGameOnPlatform(userId: string, gameId: string, platform: string): boolean {
+    return db
+      .select()
+      .from(libraryItems)
+      .where(and(eq(libraryItems.userId, userId), eq(libraryItems.gameId, gameId)))
+      .all()
+      .some((row) => samePlatform(row.platform, platform));
+  }
+
+  function hasWishlistDuplicate(userId: string, gameId: string, platform: string): boolean {
+    return db
+      .select()
+      .from(wishlistItems)
+      .where(and(eq(wishlistItems.userId, userId), eq(wishlistItems.gameId, gameId)))
+      .all()
+      .some((row) => samePlatform(row.platform, platform));
+  }
+
+  function insertWishlistItem(
+    user: UserRow,
+    game: GameRow,
+    product: ProductRow | null,
+    platform: string,
+    notes: string | null,
+    reply: FastifyReply,
+  ) {
+    if (ownsGameOnPlatform(user.id, game.id, platform)) {
+      reply.code(409).send({
+        error: "ALREADY_OWNED",
+        message: "Ja tens aquest joc en aquesta plataforma a la biblioteca",
+      });
+      return null;
+    }
+    if (hasWishlistDuplicate(user.id, game.id, platform)) {
+      reply.code(409).send({
+        error: "ALREADY_WISHLISTED",
+        message: "Aquest joc ja és a la teva llista de desitjos per a aquesta plataforma",
+      });
+      return null;
+    }
+
+    const nowIso = new Date().toISOString();
+    const item: WishlistItemRow = {
+      id: randomUUID(),
+      userId: user.id,
+      gameId: game.id,
+      productId: product?.id ?? null,
+      platform,
+      notes,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.insert(wishlistItems).values(item).run();
+    return wishlistItemDto({ item, game, product });
+  }
+
+  function slugTaken(slug: string, exceptUserId: string): boolean {
+    const existing = db.select().from(users).where(eq(users.shareSlug, slug)).get();
+    return Boolean(existing && existing.id !== exceptUserId);
+  }
+
+  app.get("/api/health", async () => ({ ok: true }));
+
+  // ---------------------------------------------------------------------------
+  // Auth
+  // ---------------------------------------------------------------------------
+
+  app.post<{ Body: Record<string, unknown> }>("/api/auth/register", async (request, reply) => {
+    const body = request.body ?? {};
+    const email = (asText(body.email, 254) ?? "").toLowerCase();
+    const password = typeof body.password === "string" ? body.password : "";
+    const rawName = asText(body.name, 80);
+
+    if (!EMAIL_RE.test(email)) {
+      return reply.code(400).send({ error: "INVALID_EMAIL", message: "Correu electrònic no vàlid" });
+    }
+    if (password.length < 8 || password.length > 200) {
+      return reply
+        .code(400)
+        .send({ error: "WEAK_PASSWORD", message: "La contrasenya ha de tenir entre 8 i 200 caràcters" });
+    }
+
+    const existing = db.select().from(users).where(eq(users.email, email)).get();
+    if (existing) {
+      return reply.code(409).send({ error: "EMAIL_TAKEN", message: "Aquest correu ja està registrat" });
+    }
+
+    const user: UserRow = {
+      id: randomUUID(),
+      email,
+      name: rawName ?? email.split("@")[0] ?? "Jugador",
+      passwordHash: hashPassword(password),
+      shareSlug: null,
+      libraryPublic: false,
+      createdAt: new Date().toISOString(),
+    };
+    db.insert(users).values(user).run();
+
+    const { token } = createSession(db, user.id);
+    setSessionCookie(reply, token, cookieSecure);
+    return reply.code(201).send({ user: publicUser(user) });
+  });
+
+  app.post<{ Body: Record<string, unknown> }>("/api/auth/login", async (request, reply) => {
+    const body = request.body ?? {};
+    const email = (asText(body.email, 254) ?? "").toLowerCase();
+    const password = typeof body.password === "string" ? body.password : "";
+
+    const user = db.select().from(users).where(eq(users.email, email)).get();
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      return reply
+        .code(401)
+        .send({ error: "INVALID_CREDENTIALS", message: "Correu o contrasenya incorrectes" });
+    }
+
+    const { token } = createSession(db, user.id);
+    setSessionCookie(reply, token, cookieSecure);
+    return { user: publicUser(user) };
+  });
+
+  app.post("/api/auth/logout", { preHandler: requireUser }, async (request, reply) => {
+    const token = getSessionToken(request);
+    if (token) db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token))).run();
+    clearSessionCookie(reply, cookieSecure);
+    return { ok: true };
+  });
+
+  app.get("/api/auth/me", { preHandler: requireUser }, async (request) => {
+    return { user: publicUser(request.user!) };
+  });
+
+  // ---------------------------------------------------------------------------
+  // Catalog / barcode lookup
+  // ---------------------------------------------------------------------------
+
+  app.get<{ Params: { code: string } }>(
+    "/api/lookup/:code",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      try {
+        const outcome = await catalog.lookupCode(request.params.code);
+        if (!outcome.product) {
+          return reply.code(404).send({
+            found: false,
+            error: "LOOKUP_NOT_FOUND",
+            code: outcome.normalized.code,
+            gtin: outcome.normalized.gtin,
+            format: outcome.normalized.format,
+            cached: outcome.cached,
+            message: "Codi no trobat al catàleg local ni als proveïdors",
+          });
+        }
+        return lookupDto(outcome);
+      } catch (error) {
+        if (!sendCatalogError(error, reply)) throw error;
+      }
+    },
+  );
+
+  app.get<{ Querystring: { q?: string } }>(
+    "/api/igdb/search",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const igdbProvider = options.metadataProviders?.find((provider) => provider.name === "igdb");
+      if (!igdbProvider) {
+        return reply.code(503).send({
+          error: "IGDB_NOT_CONFIGURED",
+          message: "Configura IGDB_CLIENT_ID i IGDB_CLIENT_SECRET per activar IGDB",
+        });
+      }
+      const query = asText(request.query?.q, 120);
+      if (!query) {
+        return reply.code(400).send({ error: "MISSING_QUERY", message: "Cal indicar el paràmetre q" });
+      }
+      try {
+        const results = await igdbProvider.searchGames(query, { limit: 5 });
+        return { results };
+      } catch (error) {
+        if (error instanceof ProviderUnavailableError) {
+          return reply
+            .code(503)
+            .send({ error: "PROVIDER_UNAVAILABLE", message: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  // ---------------------------------------------------------------------------
+  // Library (per user)
+  // ---------------------------------------------------------------------------
+
+  app.get("/api/library", { preHandler: requireUser }, async (request) => {
+    const rows = db
+      .select({ item: libraryItems, game: games, product: products })
+      .from(libraryItems)
+      .innerJoin(games, eq(libraryItems.gameId, games.id))
+      .leftJoin(products, eq(libraryItems.productId, products.id))
+      .where(eq(libraryItems.userId, request.user!.id))
+      .orderBy(desc(libraryItems.createdAt))
+      .all();
+
+    return { items: rows.map(itemDto) };
+  });
+
+  app.post<{ Body: Record<string, unknown> }>(
+    "/api/library/items",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const body = request.body ?? {};
+      const code = asText(body.code, 64);
+      if (!code) {
+        return reply.code(400).send({ error: "MISSING_CODE", message: "Cal indicar un codi EAN/UPC" });
+      }
+
+      const ownership = parseOwnership(body.ownership, "physical");
+      if (!ownership) {
+        return reply
+          .code(400)
+          .send({ error: "INVALID_OWNERSHIP", message: "ownership ha de ser physical o digital" });
+      }
+      const status = parseStatus(body.status, "owned");
+      if (!status) {
+        return reply
+          .code(400)
+          .send({ error: "INVALID_STATUS", message: "status no vàlid" });
+      }
+
+      let outcome: LookupOutcome;
+      try {
+        outcome = await catalog.lookupCode(code);
+      } catch (error) {
+        if (!sendCatalogError(error, reply)) throw error;
+        return;
+      }
+
+      if (!outcome.product) {
+        return reply.code(404).send({
+          found: false,
+          error: "LOOKUP_NOT_FOUND",
+          code: outcome.normalized.code,
+          gtin: outcome.normalized.gtin,
+          format: outcome.normalized.format,
+          cached: outcome.cached,
+          message: "Codi no trobat. El pots afegir manualment.",
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const item: LibraryItemRow = {
+        id: randomUUID(),
+        userId: request.user!.id,
+        gameId: outcome.game.id,
+        productId: outcome.product.id,
+        platform: asText(body.platform, 80) ?? outcome.product.platform ?? "Unknown",
+        ownership,
+        status,
+        condition: asText(body.condition, 80),
+        notes: asText(body.notes, 2000),
+        acquiredAt: asText(body.acquiredAt, 40),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.insert(libraryItems).values(item).run();
+
+      return reply.code(201).send({
+        item: itemDto({ item, game: outcome.game, product: outcome.product }),
+      });
+    },
+  );
+
+  app.post<{ Body: Record<string, unknown> }>(
+    "/api/library/items/manual",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const body = request.body ?? {};
+      const title = asText(body.title, 200);
+      if (!title) {
+        return reply.code(400).send({ error: "MISSING_TITLE", message: "Cal indicar un títol" });
+      }
+
+      const ownership = parseOwnership(body.ownership, "physical");
+      if (!ownership) {
+        return reply
+          .code(400)
+          .send({ error: "INVALID_OWNERSHIP", message: "ownership ha de ser physical o digital" });
+      }
+      const status = parseStatus(body.status, "owned");
+      if (!status) {
+        return reply.code(400).send({ error: "INVALID_STATUS", message: "status no vàlid" });
+      }
+
+      const code = asText(body.code, 64);
+      const platformInput = asText(body.platform, 80);
+      let manual: ManualProductResult;
+      try {
+        manual = await catalog.upsertManualProduct({
+          title,
+          code: code ?? undefined,
+          platform: platformInput ?? undefined,
+          region: asText(body.region, 80) ?? undefined,
+          edition: asText(body.edition, 80) ?? undefined,
+        });
+      } catch (error) {
+        if (!sendCatalogError(error, reply)) throw error;
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const item: LibraryItemRow = {
+        id: randomUUID(),
+        userId: request.user!.id,
+        gameId: manual.game.id,
+        productId: manual.product?.id ?? null,
+        platform: platformInput ?? manual.product?.platform ?? "Unknown",
+        ownership,
+        status,
+        condition: asText(body.condition, 80),
+        notes: asText(body.notes, 2000),
+        acquiredAt: asText(body.acquiredAt, 40),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.insert(libraryItems).values(item).run();
+
+      return reply.code(201).send({
+        item: itemDto({ item, game: manual.game, product: manual.product }),
+      });
+    },
+  );
+
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>(
+    "/api/library/items/:id",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const existing = db
+        .select()
+        .from(libraryItems)
+        .where(
+          and(eq(libraryItems.id, request.params.id), eq(libraryItems.userId, request.user!.id)),
+        )
+        .get();
+      if (!existing) {
+        return reply.code(404).send({ error: "NOT_FOUND", message: "Element no trobat" });
+      }
+
+      const body = request.body ?? {};
+      const patch: Partial<typeof libraryItems.$inferInsert> = {};
+
+      if ("ownership" in body) {
+        const ownership = parseOwnership(body.ownership, null);
+        if (!ownership) {
+          return reply.code(400).send({ error: "INVALID_OWNERSHIP", message: "ownership no vàlid" });
+        }
+        patch.ownership = ownership;
+      }
+      if ("status" in body) {
+        const status = parseStatus(body.status, null);
+        if (!status) {
+          return reply.code(400).send({ error: "INVALID_STATUS", message: "status no vàlid" });
+        }
+        patch.status = status;
+      }
+      if ("platform" in body) {
+        const platform = asText(body.platform, 80);
+        if (!platform) {
+          return reply.code(400).send({ error: "INVALID_PLATFORM", message: "Plataforma no vàlida" });
+        }
+        patch.platform = platform;
+      }
+      if ("condition" in body) {
+        if (body.condition === null) patch.condition = null;
+        else if (typeof body.condition === "string") patch.condition = asText(body.condition, 80);
+        else {
+          return reply.code(400).send({ error: "INVALID_CONDITION", message: "Condició no vàlida" });
+        }
+      }
+      if ("notes" in body) {
+        if (body.notes === null) patch.notes = null;
+        else if (typeof body.notes === "string") patch.notes = asText(body.notes, 2000);
+        else {
+          return reply.code(400).send({ error: "INVALID_NOTES", message: "Notes no vàlides" });
+        }
+      }
+      if ("acquiredAt" in body) {
+        if (body.acquiredAt === null) patch.acquiredAt = null;
+        else if (typeof body.acquiredAt === "string") patch.acquiredAt = asText(body.acquiredAt, 40);
+        else {
+          return reply
+            .code(400)
+            .send({ error: "INVALID_ACQUIRED_AT", message: "Data no vàlida" });
+        }
+      }
+
+      if (Object.keys(patch).length === 0) {
+        return reply.code(400).send({ error: "NO_CHANGES", message: "No hi ha canvis per aplicar" });
+      }
+
+      patch.updatedAt = new Date().toISOString();
+      db.update(libraryItems).set(patch).where(eq(libraryItems.id, existing.id)).run();
+
+      const updated = loadLibraryItem(request.user!.id, existing.id);
+      return { item: updated ? itemDto(updated) : null };
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/api/library/items/:id",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const result = db
+        .delete(libraryItems)
+        .where(
+          and(eq(libraryItems.id, request.params.id), eq(libraryItems.userId, request.user!.id)),
+        )
+        .run();
+      if (result.changes === 0) {
+        return reply.code(404).send({ error: "NOT_FOUND", message: "Element no trobat" });
+      }
+      return { ok: true };
+    },
+  );
+
+  // ---------------------------------------------------------------------------
+  // Wishlist (per user, grouped by platform)
+  // ---------------------------------------------------------------------------
+
+  app.get<{ Querystring: { platform?: string } }>(
+    "/api/wishlist",
+    { preHandler: requireUser },
+    async (request) => {
+      const platformFilter = asText(request.query?.platform, 80);
+      let rows = loadWishlistRows(request.user!.id);
+      if (platformFilter) {
+        rows = rows.filter((row) => samePlatform(row.item.platform, platformFilter));
+      }
+      const items = rows.map(wishlistItemDto);
+      return { items, groups: groupWishlistItems(items) };
+    },
+  );
+
+  app.post<{ Body: Record<string, unknown> }>(
+    "/api/wishlist/items",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const body = request.body ?? {};
+      const code = asText(body.code, 64);
+      if (!code) {
+        return reply.code(400).send({ error: "MISSING_CODE", message: "Cal indicar un codi EAN/UPC" });
+      }
+
+      let outcome: LookupOutcome;
+      try {
+        outcome = await catalog.lookupCode(code);
+      } catch (error) {
+        if (!sendCatalogError(error, reply)) throw error;
+        return;
+      }
+
+      if (!outcome.product) {
+        return reply.code(404).send({
+          found: false,
+          error: "LOOKUP_NOT_FOUND",
+          code: outcome.normalized.code,
+          gtin: outcome.normalized.gtin,
+          format: outcome.normalized.format,
+          cached: outcome.cached,
+          message: "Codi no trobat. El pots afegir manualment.",
+        });
+      }
+
+      const platform = asText(body.platform, 80) ?? outcome.product.platform ?? "Unknown";
+      const created = insertWishlistItem(
+        request.user!,
+        outcome.game,
+        outcome.product,
+        platform,
+        asText(body.notes, 2000),
+        reply,
+      );
+      if (!created) return;
+      return reply.code(201).send({ item: created });
+    },
+  );
+
+  app.post<{ Body: Record<string, unknown> }>(
+    "/api/wishlist/items/manual",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const body = request.body ?? {};
+      const title = asText(body.title, 200);
+      if (!title) {
+        return reply.code(400).send({ error: "MISSING_TITLE", message: "Cal indicar un títol" });
+      }
+
+      const code = asText(body.code, 64);
+      const platformInput = asText(body.platform, 80);
+      let manual: ManualProductResult;
+      try {
+        manual = await catalog.upsertManualProduct({
+          title,
+          code: code ?? undefined,
+          platform: platformInput ?? undefined,
+        });
+      } catch (error) {
+        if (!sendCatalogError(error, reply)) throw error;
+        return;
+      }
+
+      const platform = platformInput ?? manual.product?.platform ?? "Unknown";
+      const created = insertWishlistItem(
+        request.user!,
+        manual.game,
+        manual.product,
+        platform,
+        asText(body.notes, 2000),
+        reply,
+      );
+      if (!created) return;
+      return reply.code(201).send({ item: created });
+    },
+  );
+
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>(
+    "/api/wishlist/items/:id",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const existing = loadWishlistItem(request.user!.id, request.params.id);
+      if (!existing) {
+        return reply.code(404).send({ error: "NOT_FOUND", message: "Element no trobat" });
+      }
+
+      const body = request.body ?? {};
+      const patch: Partial<typeof wishlistItems.$inferInsert> = {};
+      if ("platform" in body) {
+        const platform = asText(body.platform, 80);
+        if (!platform) {
+          return reply.code(400).send({ error: "INVALID_PLATFORM", message: "Plataforma no vàlida" });
+        }
+        patch.platform = platform;
+      }
+      if ("notes" in body) {
+        if (body.notes === null) patch.notes = null;
+        else if (typeof body.notes === "string") patch.notes = asText(body.notes, 2000);
+        else {
+          return reply.code(400).send({ error: "INVALID_NOTES", message: "Notes no vàlides" });
+        }
+      }
+      if (Object.keys(patch).length === 0) {
+        return reply.code(400).send({ error: "NO_CHANGES", message: "No hi ha canvis per aplicar" });
+      }
+
+      patch.updatedAt = new Date().toISOString();
+      db.update(wishlistItems).set(patch).where(eq(wishlistItems.id, existing.item.id)).run();
+
+      const updated = loadWishlistItem(request.user!.id, existing.item.id);
+      return { item: updated ? wishlistItemDto(updated) : null };
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/api/wishlist/items/:id",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const result = db
+        .delete(wishlistItems)
+        .where(
+          and(eq(wishlistItems.id, request.params.id), eq(wishlistItems.userId, request.user!.id)),
+        )
+        .run();
+      if (result.changes === 0) {
+        return reply.code(404).send({ error: "NOT_FOUND", message: "Element no trobat" });
+      }
+      return { ok: true };
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: Record<string, unknown> }>(
+    "/api/wishlist/items/:id/acquire",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const existing = loadWishlistItem(request.user!.id, request.params.id);
+      if (!existing) {
+        return reply.code(404).send({ error: "NOT_FOUND", message: "Element no trobat" });
+      }
+
+      if (ownsGameOnPlatform(request.user!.id, existing.game.id, existing.item.platform)) {
+        return reply.code(409).send({
+          error: "ALREADY_OWNED",
+          message: "Ja tens aquest joc en aquesta plataforma a la biblioteca",
+        });
+      }
+
+      const body = request.body ?? {};
+      const ownership = parseOwnership(body.ownership, "physical");
+      if (!ownership) {
+        return reply
+          .code(400)
+          .send({ error: "INVALID_OWNERSHIP", message: "ownership ha de ser physical o digital" });
+      }
+
+      const nowIso = new Date().toISOString();
+      const item: LibraryItemRow = {
+        id: randomUUID(),
+        userId: request.user!.id,
+        gameId: existing.game.id,
+        productId: existing.item.productId,
+        platform: existing.item.platform,
+        ownership,
+        status: "owned",
+        condition: asText(body.condition, 80),
+        notes: body.notes === undefined ? existing.item.notes : asText(body.notes, 2000),
+        acquiredAt: asText(body.acquiredAt, 40),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.insert(libraryItems).values(item).run();
+      db.delete(wishlistItems).where(eq(wishlistItems.id, existing.item.id)).run();
+
+      return reply.code(201).send({
+        item: itemDto({ item, game: existing.game, product: existing.product }),
+      });
+    },
+  );
+
+  // ---------------------------------------------------------------------------
+  // Public library sharing
+  // ---------------------------------------------------------------------------
+
+  app.get("/api/share", { preHandler: requireUser }, async (request) => {
+    const user = request.user!;
+    return { public: user.libraryPublic, slug: user.shareSlug };
+  });
+
+  app.put<{ Body: Record<string, unknown> }>(
+    "/api/share",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const body = request.body ?? {};
+      if (typeof body.public !== "boolean") {
+        return reply
+          .code(400)
+          .send({ error: "INVALID_PUBLIC", message: "El camp public ha de ser booleà" });
+      }
+
+      const user = request.user!;
+      let slug = user.shareSlug;
+
+      if (body.slug !== undefined && body.slug !== null) {
+        if (typeof body.slug !== "string") {
+          return reply.code(400).send({ error: "INVALID_SLUG", message: "Slug no vàlid" });
+        }
+        const candidate = body.slug.trim().toLowerCase();
+        if (candidate) {
+          if (!SLUG_RE.test(candidate) || RESERVED_SLUGS.has(candidate)) {
+            return reply.code(400).send({
+              error: "INVALID_SLUG",
+              message:
+                "El slug ha de tenir entre 3 i 40 caràcters (a-z, 0-9 i guions) i no pot ser reservat",
+            });
+          }
+          slug = candidate;
+        }
+      }
+
+      if (body.public && !slug) {
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const candidate = `${slugifyName(user.name || user.email)}-${randomBytes(3).toString("hex")}`;
+          if (!RESERVED_SLUGS.has(candidate) && !slugTaken(candidate, user.id)) {
+            slug = candidate;
+            break;
+          }
+        }
+        if (!slug) {
+          return reply
+            .code(500)
+            .send({ error: "SLUG_GENERATION_FAILED", message: "No s'ha pogut generar un slug" });
+        }
+      }
+
+      if (slug && slugTaken(slug, user.id)) {
+        return reply
+          .code(409)
+          .send({ error: "SLUG_TAKEN", message: "Aquest slug ja està en ús per un altre usuari" });
+      }
+
+      db.update(users)
+        .set({ libraryPublic: body.public, shareSlug: slug })
+        .where(eq(users.id, user.id))
+        .run();
+
+      return { public: body.public, slug };
+    },
+  );
+
+  app.get<{ Params: { slug: string } }>(
+    "/api/public/libraries/:slug",
+    async (request, reply) => {
+      const slug = request.params.slug.trim().toLowerCase();
+      const owner = db
+        .select()
+        .from(users)
+        .where(and(eq(users.shareSlug, slug), eq(users.libraryPublic, true)))
+        .get();
+      if (!owner) {
+        return reply.code(404).send({
+          error: "LIBRARY_NOT_FOUND",
+          message: "Aquesta biblioteca no existeix o no és pública",
+        });
+      }
+
+      const rows = db
+        .select({ item: libraryItems, game: games, product: products })
+        .from(libraryItems)
+        .innerJoin(games, eq(libraryItems.gameId, games.id))
+        .leftJoin(products, eq(libraryItems.productId, products.id))
+        .where(eq(libraryItems.userId, owner.id))
+        .orderBy(desc(libraryItems.createdAt))
+        .all();
+
+      return {
+        owner: { name: owner.name },
+        slug: owner.shareSlug,
+        items: rows.map(publicItemDto),
+      };
+    },
+  );
+
+  return app;
+}

@@ -1,0 +1,71 @@
+import { useEffect, useState } from "react";
+import { api, type User } from "./api";
+import { AuthScreen } from "./components/AuthScreen";
+import { Dashboard } from "./components/Dashboard";
+import { PublicLibrary } from "./components/PublicLibrary";
+
+function readPublicSlug(): string | null {
+  if (typeof window === "undefined") return null;
+  const match = window.location.pathname.match(/^\/u\/([^/]+)\/?$/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]!);
+  } catch {
+    return null;
+  }
+}
+
+export default function App() {
+  const [publicSlug, setPublicSlug] = useState<string | null>(() => readPublicSlug());
+  const [user, setUser] = useState<User | null>(null);
+  const [booting, setBooting] = useState(true);
+
+  useEffect(() => {
+    const onPopState = () => setPublicSlug(readPublicSlug());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function boot() {
+      try {
+        const res = await api.me();
+        if (!cancelled) setUser(res.user);
+      } catch {
+        if (!cancelled) setUser(null);
+      } finally {
+        if (!cancelled) setBooting(false);
+      }
+    }
+
+    void boot();
+
+    const onUnauthorized = () => setUser(null);
+    window.addEventListener("vgm:unauthorized", onUnauthorized);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("vgm:unauthorized", onUnauthorized);
+    };
+  }, []);
+
+  if (publicSlug) {
+    return <PublicLibrary slug={publicSlug} />;
+  }
+
+  if (booting) {
+    return (
+      <div className="boot">
+        <div className="spinner" />
+        <span>Carregant la biblioteca…</span>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthScreen onAuthenticated={(authenticatedUser) => setUser(authenticatedUser)} />;
+  }
+
+  return <Dashboard user={user} onLoggedOut={() => setUser(null)} />;
+}

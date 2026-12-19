@@ -1,0 +1,336 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  ProviderUnavailableError,
+  cleanGameTitleForSearch,
+  computeGtinCheckDigit,
+  createBarcodeLookupProvider,
+  createBarcodeReportProvider,
+  createEanSearchProvider,
+  createIgdbClient,
+  createUpcItemDbProvider,
+  createVaultProvider,
+  gtinToUpcItemDbCode,
+  inferPlatformFromTitle,
+  normalizeCode,
+} from "../src";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("normalizeCode", () => {
+  it("normalizes EAN-13 to canonical GTIN-14", () => {
+    const n = normalizeCode("5021290092723");
+    expect(n).toMatchObject({
+      code: "5021290092723",
+      gtin: "05021290092723",
+      format: "ean13",
+    });
+  });
+
+  it("normalizes UPC-A to GTIN-14 with two leading zeroes", () => {
+    const n = normalizeCode("045496332716");
+    expect(n).toMatchObject({
+      code: "045496332716",
+      gtin: "00045496332716",
+      format: "upca",
+    });
+    expect(gtinToUpcItemDbCode(n)).toBe("045496332716");
+  });
+
+  it("strips spaces and hyphens", () => {
+    const n = normalizeCode(" 7 11719 63776 9 ");
+    expect(n.gtin).toBe("00711719637769");
+    expect(n.format).toBe("upca");
+  });
+
+  it("accepts the project's five known codes", () => {
+    for (const code of [
+      "5021290092723",
+      "5030917245886",
+      "045496332716",
+      "711719637769",
+      "711719723929",
+    ]) {
+      expect(() => normalizeCode(code)).not.toThrow();
+    }
+  });
+
+  it("rejects an invalid check digit", () => {
+    expect(() => normalizeCode("5021290092724")).toThrow(/control/i);
+  });
+
+  it("rejects unsupported lengths and non-digits", () => {
+    expect(() => normalizeCode("12345")).toThrow(/Format/);
+    expect(() => normalizeCode("50212ABC092723")).toThrow(/dígits/);
+  });
+
+  it("computes GS1 check digits", () => {
+    expect(computeGtinCheckDigit("502129009272")).toBe(3);
+    expect(computeGtinCheckDigit("04549633271")).toBe(6);
+  });
+});
+
+describe("inferPlatformFromTitle", () => {
+  it.each([
+    ["Tekken 5 Platinum Ps2(sp)", "PlayStation 2"],
+    ["Donkey Kong Country Tropical Freeze Wii U (sp", "Wii U"],
+    ["Call of Duty Black Ops 4 Xbox One", "Xbox One"],
+    ["Gran Turismo Ps1", "PlayStation"],
+    ["Mario Kart 8 Nintendo Switch 2", "Nintendo Switch 2"],
+    ["Some game PC DVD", "PC"],
+    ["Mystery box", undefined],
+  ])("infers %s -> %s", (title, expected) => {
+    expect(inferPlatformFromTitle(title)).toBe(expected);
+  });
+});
+
+describe("UPCitemdb provider", () => {
+  const normalized = normalizeCode("045496332716");
+
+  it("maps a hit and infers platform", async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          code: "OK",
+          total: 1,
+          items: [{ title: "Donkey Kong Country Tropical Freeze Wii U (sp" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    ) as unknown as typeof fetch;
+
+    const provider = createUpcItemDbProvider({ fetchImpl });
+    const result = await provider.lookup(normalized);
+
+    expect(result?.title).toBe("Donkey Kong Country Tropical Freeze Wii U (sp");
+    expect(result?.platform).toBe("Wii U");
+    expect(result?.source).toBe("upcitemdb");
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("returns null when there are no items", async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify({ code: "OK", total: 0, items: [] }), { status: 200 }),
+    ) as unknown as typeof fetch;
+
+    const provider = createUpcItemDbProvider({ fetchImpl });
+    expect(await provider.lookup(normalized)).toBeNull();
+  });
+
+  it("throws ProviderUnavailableError on 429", async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify({ message: "exceed burst limit", code: "TOO_MANY_REQUESTS" }), {
+        status: 429,
+      }),
+    ) as unknown as typeof fetch;
+
+    const provider = createUpcItemDbProvider({ fetchImpl });
+    await expect(provider.lookup(normalized)).rejects.toBeInstanceOf(ProviderUnavailableError);
+  });
+
+  it("does not call fetch when disabled", async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const provider = createUpcItemDbProvider({ fetchImpl, enabled: false });
+    expect(await provider.lookup(normalized)).toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("EAN barcode providers", () => {
+  const normalized = normalizeCode("5030917245886");
+
+  it("Barcode Report maps game media fields and skips without key", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        found: true,
+        product: { title: "Call of Duty: Black Ops 4", brand: "Activision", description: "FPS" },
+        media: { kind: "game", title: "Call of Duty: Black Ops 4", platform: "Xbox One", region: "PAL" },
+      }),
+    ) as unknown as typeof fetch;
+
+    const provider = createBarcodeReportProvider({ apiKey: "test-key", fetchImpl });
+    const result = await provider.lookup(normalized);
+
+    expect(result).toMatchObject({
+      title: "Call of Duty: Black Ops 4",
+      gameName: "Call of Duty: Black Ops 4",
+      platform: "Xbox One",
+      region: "PAL",
+      brand: "Activision",
+      source: "barcodereport",
+      confidence: 78,
+    });
+    const call = (fetchImpl as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock
+      .calls[0]!;
+    expect(call[0]).toBe("https://barcodereport.com/api/v2/products/5030917245886");
+    expect((call[1].headers as Record<string, string>)["X-API-Key"]).toBe("test-key");
+
+    const disabled = createBarcodeReportProvider({ fetchImpl });
+    expect(await disabled.lookup(normalized)).toBeNull();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("Vault maps a game-specific record", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        barcode: "5030917245886",
+        name: "Call of Duty: Black Ops 4",
+        region: "PAL",
+        games: [{ source: "playstation", id: "PPSA-00001", name: "Call of Duty: Black Ops 4" }],
+      }),
+    ) as unknown as typeof fetch;
+
+    const provider = createVaultProvider({ apiKey: "vault-key", fetchImpl });
+    const result = await provider.lookup(normalized);
+
+    expect(result).toMatchObject({
+      title: "Call of Duty: Black Ops 4",
+      gameName: "Call of Duty: Black Ops 4",
+      platform: "PlayStation",
+      region: "PAL",
+      source: "vault",
+    });
+    const call = (fetchImpl as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock
+      .calls[0]!;
+    expect(call[0]).toBe("https://vault.games.directory/api/v1/barcodes/5030917245886");
+    expect((call[1].headers as Record<string, string>).Authorization).toBe("Bearer vault-key");
+  });
+
+  it("EAN-Search parses a JSON array and handles misses/limits", async () => {
+    const hitFetch = vi.fn(async () =>
+      jsonResponse([{ ean: "5030917245886", name: "Tekken 5 Platinum Ps2(sp)" }]),
+    ) as unknown as typeof fetch;
+    const hit = await createEanSearchProvider({ token: "tok", fetchImpl: hitFetch }).lookup(
+      normalized,
+    );
+    expect(hit).toMatchObject({
+      title: "Tekken 5 Platinum Ps2(sp)",
+      platform: "PlayStation 2",
+      source: "ean-search",
+    });
+    const url = (hitFetch as unknown as { mock: { calls: Array<[string]> } }).mock.calls[0]![0];
+    expect(url).toContain("op=barcode-lookup");
+    expect(url).toContain("format=json");
+    expect(url).toContain("ean=5030917245886");
+
+    const emptyFetch = vi.fn(async () => jsonResponse([])) as unknown as typeof fetch;
+    expect(
+      await createEanSearchProvider({ token: "tok", fetchImpl: emptyFetch }).lookup(normalized),
+    ).toBeNull();
+
+    const limitedFetch = vi.fn(async () => jsonResponse({ error: "limit" }, 402)) as unknown as typeof fetch;
+    await expect(
+      createEanSearchProvider({ token: "tok", fetchImpl: limitedFetch }).lookup(normalized),
+    ).rejects.toBeInstanceOf(ProviderUnavailableError);
+  });
+
+  it("Barcode Lookup v3 parses products and treats empty products as not found", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        products: [
+          { title: "Forspoken PS5", brand: "Square Enix", description: "RPG" },
+        ],
+      }),
+    ) as unknown as typeof fetch;
+    const result = await createBarcodeLookupProvider({ apiKey: "bl-key", fetchImpl }).lookup(
+      normalizeCode("5021290092723"),
+    );
+    expect(result).toMatchObject({
+      title: "Forspoken PS5",
+      platform: "PlayStation 5",
+      brand: "Square Enix",
+      source: "barcodelookup",
+    });
+    const url = (fetchImpl as unknown as { mock: { calls: Array<[string]> } }).mock.calls[0]![0];
+    expect(url).toContain("barcode=5021290092723");
+    expect(url).toContain("key=bl-key");
+
+    const emptyFetch = vi.fn(async () => jsonResponse({ products: [] })) as unknown as typeof fetch;
+    expect(
+      await createBarcodeLookupProvider({ apiKey: "bl-key", fetchImpl: emptyFetch }).lookup(
+        normalized,
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("IGDB metadata provider", () => {
+  it("cleans titles before searching", () => {
+    expect(cleanGameTitleForSearch("Donkey Kong Country Tropical Freeze Wii U (sp")).toBe(
+      "Donkey Kong Country Tropical Freeze",
+    );
+    expect(cleanGameTitleForSearch("Tekken 5 Platinum Ps2(sp)")).toBe("Tekken 5 Platinum");
+    expect(cleanGameTitleForSearch("Call of Duty: Black Ops 4 (Xbox One)")).toBe(
+      "Call of Duty: Black Ops 4",
+    );
+    expect(cleanGameTitleForSearch("PC Building Simulator")).toBe("PC Building Simulator");
+  });
+
+  it("authenticates with Twitch, caches the token and maps games", async () => {
+    const fetchImpl = vi.fn(async (input: string) => {
+      if (input.includes("id.twitch.tv/oauth2/token")) {
+        return jsonResponse({ access_token: "tok-1", expires_in: 3600 });
+      }
+      if (input.endsWith("/v4/games")) {
+        return jsonResponse([
+          {
+            id: 1234,
+            name: "Call of Duty: Black Ops 4",
+            summary: "Battle royale shooter",
+            cover: { image_id: "coabc" },
+            first_release_date: 1539302400,
+            genres: [{ name: "Shooter" }],
+            platforms: [{ name: "Xbox One" }],
+            involved_companies: [
+              { developer: true, company: { name: "Treyarch" } },
+              { publisher: true, company: { name: "Activision" } },
+            ],
+          },
+        ]);
+      }
+      return jsonResponse({}, 404);
+    }) as unknown as typeof fetch;
+
+    const igdb = createIgdbClient({ clientId: "cid", clientSecret: "secret", fetchImpl });
+    const results = await igdb.searchGames("Call of Duty: Black Ops 4 (Xbox One)", { limit: 3 });
+
+    expect(results[0]).toEqual({
+      source: "igdb",
+      externalId: "1234",
+      name: "Call of Duty: Black Ops 4",
+      summary: "Battle royale shooter",
+      coverUrl: "https://images.igdb.com/igdb/image/upload/t_cover_big/coabc.jpg",
+      releaseDate: "2018-10-12",
+      developer: "Treyarch",
+      publisher: "Activision",
+      genres: ["Shooter"],
+      platforms: ["Xbox One"],
+    });
+
+    const calls = (
+      fetchImpl as unknown as { mock: { calls: Array<[string, RequestInit]> } }
+    ).mock.calls;
+    const gamesCall = calls.find(([url]) => url.endsWith("/v4/games"))!;
+    expect(String(gamesCall[1].body)).toContain('search "Call of Duty: Black Ops 4";');
+    expect((gamesCall[1].headers as Record<string, string>)["Client-ID"]).toBe("cid");
+
+    await igdb.searchGames("Tekken 5", { limit: 1 });
+    expect(calls).toHaveLength(3); // one token + two games queries
+  });
+
+  it("surfaces IGDB rate limits as ProviderUnavailableError", async () => {
+    const fetchImpl = vi.fn(async (input: string) => {
+      if (input.includes("id.twitch.tv/oauth2/token")) {
+        return jsonResponse({ access_token: "tok-1", expires_in: 3600 });
+      }
+      return jsonResponse({ message: "Too many requests" }, 429);
+    }) as unknown as typeof fetch;
+
+    const igdb = createIgdbClient({ clientId: "cid", clientSecret: "secret", fetchImpl });
+    await expect(igdb.searchGames("Tekken 5")).rejects.toBeInstanceOf(ProviderUnavailableError);
+  });
+});

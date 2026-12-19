@@ -1,0 +1,350 @@
+export type Ownership = "physical" | "digital";
+export type ItemStatus = "owned" | "playing" | "completed" | "wishlist";
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  libraryPublic: boolean;
+  shareSlug: string | null;
+  createdAt: string;
+}
+
+export interface Game {
+  id: string;
+  name: string;
+  summary: string | null;
+  coverUrl: string | null;
+  igdbId: number | null;
+  launchboxId: number | null;
+  metadataSource: string | null;
+  developer: string | null;
+  publisher: string | null;
+  genres: string[];
+  releaseDate: string | null;
+  esrb: string | null;
+}
+
+export interface Product {
+  id: string;
+  gtin: string;
+  code: string;
+  format: string;
+  title: string;
+  platform: string | null;
+  region: string | null;
+  edition: string | null;
+  source: string;
+  confidence: number;
+  verified: boolean;
+}
+
+export interface LibraryItem {
+  id: string;
+  platform: string;
+  ownership: Ownership;
+  status: ItemStatus;
+  condition: string | null;
+  notes: string | null;
+  acquiredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  game: Game;
+  product: Product | null;
+}
+
+export interface WishlistItem {
+  id: string;
+  platform: string;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+  game: Game;
+  product: Product | null;
+}
+
+export interface WishlistGroup {
+  platform: string;
+  items: WishlistItem[];
+}
+
+export interface WishlistResponse {
+  items: WishlistItem[];
+  groups: WishlistGroup[];
+}
+
+export interface ShareSettings {
+  public: boolean;
+  slug: string | null;
+}
+
+export interface PublicProduct {
+  id: string;
+  gtin: string;
+  code: string;
+  format: string;
+  title: string;
+  platform: string | null;
+  region: string | null;
+  edition: string | null;
+  verified: boolean;
+}
+
+export interface PublicLibraryItem {
+  id: string;
+  platform: string;
+  ownership: Ownership;
+  status: ItemStatus;
+  condition: string | null;
+  createdAt: string;
+  game: Game;
+  product: PublicProduct | null;
+}
+
+export interface PublicLibrary {
+  owner: { name: string };
+  slug: string;
+  items: PublicLibraryItem[];
+}
+
+export interface LookupSuccess {
+  found: true;
+  code: string;
+  gtin: string;
+  format: string;
+  cached: boolean;
+  source: string;
+  confidence: number;
+  verified: boolean;
+  product: Product;
+  game: Game;
+}
+
+export interface LookupNotFound {
+  found: false;
+  code: string;
+  gtin: string;
+  format: string;
+  cached: boolean;
+}
+
+export type LookupResult = LookupSuccess | LookupNotFound;
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  data: any;
+
+  constructor(message: string, status: number, code?: string, data: any = null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.data = data;
+  }
+}
+
+// Remove tokens stored by older versions. Sessions now live in an HttpOnly
+// cookie and are never accessible to JavaScript.
+if (typeof window !== "undefined") {
+  try {
+    window.localStorage.removeItem("vgm.token");
+  } catch {
+    // Ignore unavailable localStorage.
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (init.body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers,
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new ApiError("No s'ha pogut connectar amb l'API. Està en marxa?", 0);
+  }
+
+  const text = await response.text();
+  let data: any = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+  }
+
+  if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("/api/auth/")) {
+      window.dispatchEvent(new Event("vgm:unauthorized"));
+    }
+    const message =
+      (data && typeof data === "object" && typeof data.message === "string" && data.message) ||
+      `Error ${response.status}`;
+    throw new ApiError(message, response.status, data?.error, data);
+  }
+
+  return data as T;
+}
+
+export interface AddByCodeInput {
+  code: string;
+  ownership: Ownership;
+  condition?: string;
+  notes?: string;
+  platform?: string;
+}
+
+export interface AddManualInput {
+  title: string;
+  code?: string;
+  platform?: string;
+  ownership: Ownership;
+  condition?: string;
+  notes?: string;
+  region?: string;
+  edition?: string;
+}
+
+export const api = {
+  register(input: { email: string; password: string; name?: string }) {
+    return request<{ user: User }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  login(input: { email: string; password: string }) {
+    return request<{ user: User }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  me() {
+    return request<{ user: User }>("/api/auth/me");
+  },
+
+  logout() {
+    return request<{ ok: true }>("/api/auth/logout", { method: "POST" });
+  },
+
+  async lookup(code: string): Promise<LookupResult> {
+    try {
+      return await request<LookupSuccess>(`/api/lookup/${encodeURIComponent(code)}`);
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.status === 404 &&
+        error.code === "LOOKUP_NOT_FOUND" &&
+        error.data
+      ) {
+        const data = error.data;
+        return {
+          found: false,
+          code: typeof data.code === "string" ? data.code : code,
+          gtin: typeof data.gtin === "string" ? data.gtin : "",
+          format: typeof data.format === "string" ? data.format : "",
+          cached: Boolean(data.cached),
+        };
+      }
+      throw error;
+    }
+  },
+
+  listLibrary() {
+    return request<{ items: LibraryItem[] }>("/api/library");
+  },
+
+  addByCode(input: AddByCodeInput) {
+    return request<{ item: LibraryItem }>("/api/library/items", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  addManual(input: AddManualInput) {
+    return request<{ item: LibraryItem }>("/api/library/items/manual", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteItem(id: string) {
+    return request<{ ok: true }>(`/api/library/items/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+
+  listWishlist() {
+    return request<WishlistResponse>("/api/wishlist");
+  },
+
+  addWishlistByCode(input: { code: string; platform?: string; notes?: string }) {
+    return request<{ item: WishlistItem }>("/api/wishlist/items", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  addWishlistManual(input: {
+    title: string;
+    code?: string;
+    platform?: string;
+    notes?: string;
+  }) {
+    return request<{ item: WishlistItem }>("/api/wishlist/items/manual", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateWishlistItem(id: string, input: { platform?: string; notes?: string | null }) {
+    return request<{ item: WishlistItem }>(`/api/wishlist/items/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteWishlistItem(id: string) {
+    return request<{ ok: true }>(`/api/wishlist/items/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+
+  acquireWishlistItem(
+    id: string,
+    input: { ownership?: Ownership; condition?: string; notes?: string } = {},
+  ) {
+    return request<{ item: LibraryItem }>(
+      `/api/wishlist/items/${encodeURIComponent(id)}/acquire`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  getShare() {
+    return request<ShareSettings>("/api/share");
+  },
+
+  updateShare(input: { public: boolean; slug?: string }) {
+    return request<ShareSettings>("/api/share", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  },
+
+  publicLibrary(slug: string) {
+    return request<PublicLibrary>(`/api/public/libraries/${encodeURIComponent(slug)}`);
+  },
+};
