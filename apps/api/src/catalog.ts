@@ -471,7 +471,89 @@ export function createCatalogService(options: CatalogServiceOptions) {
     return { game: enrichedGame, product, normalized };
   }
 
-  return { lookupCode, upsertManualProduct };
+  function upsertMetadataCandidate(candidate: GameMetadata): GameRow {
+    const source = candidate.source.trim() || "unknown";
+    const numericId = Number.parseInt(candidate.externalId, 10);
+    const hasNumericId = Number.isFinite(numericId);
+    const nowIso = now().toISOString();
+    const genres = candidate.genres.map((genre) => genre.trim()).filter(Boolean);
+
+    let game: GameRow | undefined;
+    if (hasNumericId) {
+      if (source === "launchbox") {
+        game = db.select().from(games).where(eq(games.launchboxId, numericId)).get();
+      } else if (source === "igdb") {
+        game = db.select().from(games).where(eq(games.igdbId, numericId)).get();
+      }
+    }
+    if (!game) {
+      game = db
+        .select()
+        .from(games)
+        .where(sql`lower(${games.name}) = lower(${candidate.name})`)
+        .get();
+    }
+
+    if (!game) {
+      game = {
+        id: randomUUID(),
+        name: candidate.name,
+        summary: candidate.summary ?? null,
+        coverUrl: candidate.coverUrl ?? null,
+        igdbId: source === "igdb" && hasNumericId ? numericId : null,
+        launchboxId: source === "launchbox" && hasNumericId ? numericId : null,
+        metadataSource: source,
+        developer: candidate.developer ?? null,
+        publisher: candidate.publisher ?? null,
+        genres: genres.length > 0 ? JSON.stringify(genres) : null,
+        releaseDate: candidate.releaseDate ?? null,
+        esrb: candidate.esrb ?? null,
+        enrichmentAttemptedAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.insert(games).values(game).run();
+      return game;
+    }
+
+    const updated: GameRow = {
+      ...game,
+      summary: candidate.summary ?? game.summary,
+      coverUrl: candidate.coverUrl ?? game.coverUrl,
+      igdbId: source === "igdb" && hasNumericId ? numericId : game.igdbId,
+      launchboxId: source === "launchbox" && hasNumericId ? numericId : game.launchboxId,
+      metadataSource: source,
+      developer: candidate.developer ?? game.developer,
+      publisher: candidate.publisher ?? game.publisher,
+      genres: genres.length > 0 ? JSON.stringify(genres) : game.genres,
+      releaseDate: candidate.releaseDate ?? game.releaseDate,
+      esrb: candidate.esrb ?? game.esrb,
+      enrichmentAttemptedAt: game.enrichmentAttemptedAt ?? nowIso,
+      updatedAt: nowIso,
+    };
+
+    db.update(games)
+      .set({
+        summary: updated.summary,
+        coverUrl: updated.coverUrl,
+        igdbId: updated.igdbId,
+        launchboxId: updated.launchboxId,
+        metadataSource: updated.metadataSource,
+        developer: updated.developer,
+        publisher: updated.publisher,
+        genres: updated.genres,
+        releaseDate: updated.releaseDate,
+        esrb: updated.esrb,
+        enrichmentAttemptedAt: updated.enrichmentAttemptedAt,
+        updatedAt: updated.updatedAt,
+      })
+      .where(eq(games.id, game.id))
+      .run();
+
+    return updated;
+  }
+
+  return { lookupCode, upsertManualProduct, upsertMetadataCandidate };
 }
 
 export type CatalogService = ReturnType<typeof createCatalogService>;

@@ -107,6 +107,20 @@ export interface PublicLibrary {
   items: PublicLibraryItem[];
 }
 
+export interface GameMetadataCandidate {
+  source: string;
+  externalId: string;
+  name: string;
+  summary: string | null;
+  coverUrl: string | null;
+  releaseDate: string | null;
+  developer: string | null;
+  publisher: string | null;
+  genres: string[];
+  platforms: string[];
+  esrb?: string | null;
+}
+
 export interface LookupSuccess {
   found: true;
   code: string;
@@ -262,6 +276,27 @@ export const api = {
     }
   },
 
+  searchGames(query: string, platform?: string) {
+    const params = new URLSearchParams({ q: query, limit: "8" });
+    if (platform) params.set("platform", platform);
+    return request<{ results: GameMetadataCandidate[]; source: string | null }>(
+      `/search?${params.toString()}`,
+    );
+  },
+
+  addByMetadata(input: {
+    candidate: GameMetadataCandidate;
+    platform?: string;
+    ownership: Ownership;
+    condition?: string;
+    notes?: string;
+  }) {
+    return request<{ item: LibraryItem }>("/library/items/metadata", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
   listLibrary() {
     return request<{ items: LibraryItem[] }>("/library");
   },
@@ -304,6 +339,17 @@ export const api = {
     notes?: string;
   }) {
     return request<{ item: WishlistItem }>("/wishlist/items/manual", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  addWishlistByMetadata(input: {
+    candidate: GameMetadataCandidate;
+    platform?: string;
+    notes?: string;
+  }) {
+    return request<{ item: WishlistItem }>("/wishlist/items/metadata", {
       method: "POST",
       body: JSON.stringify(input),
     });

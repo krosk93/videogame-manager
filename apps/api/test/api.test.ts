@@ -603,6 +603,207 @@ describe("API", () => {
     });
   });
 
+  describe("search by name and add from metadata", () => {
+    it("searches LaunchBox first, reuses the canonical game, and adds library items without barcode", async () => {
+      const launchbox = new FakeMetadataProvider("launchbox");
+      const forspoke: GameMetadata = {
+        source: "launchbox",
+        externalId: "420568",
+        name: "Forspoken",
+        summary: "Open world RPG",
+        coverUrl: "https://images.launchbox-app.com/forspoken.jpg",
+        releaseDate: "2023-01-24",
+        developer: "Luminous Productions",
+        publisher: "Square Enix",
+        genres: ["Role-Playing"],
+        platforms: ["Sony Playstation 5"],
+        esrb: "M - Mature",
+      };
+      launchbox.results = [forspoke];
+      const igdb = new FakeMetadataProvider("igdb");
+      igdb.results = [{ ...forspoke, source: "igdb", externalId: "123", name: "IGDB Forspoken" }];
+      const local = await createCtx({ metadataProviders: [launchbox, igdb] });
+      try {
+        const { token } = await register(local.app);
+        const unauthenticated = await local.app.inject({ method: "GET", url: "/search?q=Forspoken" });
+        expect(unauthenticated.statusCode).toBe(401);
+
+        const lookup = await local.app.inject({
+          method: "GET",
+          url: "/lookup/5021290092723",
+          headers: auth(token),
+        });
+        expect(lookup.statusCode).toBe(200);
+        const canonicalGameId = lookup.json().game.id as string;
+        expect(lookup.json().game.launchboxId).toBe(420568);
+
+        launchbox.calls.length = 0;
+        launchbox.platformHints.length = 0;
+        const search = await local.app.inject({
+          method: "GET",
+          url: "/search?q=Forspoken&platform=PlayStation%205",
+          headers: auth(token),
+        });
+        expect(search.statusCode).toBe(200);
+        expect(search.json()).toMatchObject({
+          source: "launchbox",
+          results: [
+            {
+              source: "launchbox",
+              externalId: "420568",
+              name: "Forspoken",
+              platforms: ["Sony Playstation 5"],
+            },
+          ],
+        });
+        expect(launchbox.calls).toEqual(["Forspoken"]);
+        expect(launchbox.platformHints).toEqual(["PlayStation 5"]);
+        expect(igdb.calls).toHaveLength(0);
+
+        const added = await local.app.inject({
+          method: "POST",
+          url: "/library/items/metadata",
+          headers: auth(token),
+          payload: {
+            candidate: forspoke,
+            platform: "PlayStation 5",
+            ownership: "digital",
+            condition: "Nou",
+            notes: "Compra digital",
+          },
+        });
+        expect(added.statusCode).toBe(201);
+        expect(added.json().item).toMatchObject({
+          platform: "PlayStation 5",
+          ownership: "digital",
+          condition: "Nou",
+          notes: "Compra digital",
+          product: null,
+          game: {
+            id: canonicalGameId,
+            launchboxId: 420568,
+            coverUrl: forspoke.coverUrl,
+          },
+        });
+      } finally {
+        await local.app.close();
+        local.sqlite.close();
+      }
+    });
+
+    it("falls back to IGDB search and adds wishlist items by metadata", async () => {
+      const launchbox = new FakeMetadataProvider("launchbox");
+      launchbox.results = [];
+      const candidate: GameMetadata = {
+        source: "igdb",
+        externalId: "777",
+        name: "Hades",
+        summary: "Roguelike",
+        coverUrl: "https://images.igdb.com/igdb/image/upload/t_cover_big/hades.jpg",
+        releaseDate: "2020-09-17",
+        developer: "Supergiant Games",
+        publisher: "Supergiant Games",
+        genres: ["Roguelike"],
+        platforms: ["PC", "Nintendo Switch"],
+        esrb: null,
+      };
+      const igdb = new FakeMetadataProvider("igdb");
+      igdb.results = [candidate];
+      const local = await createCtx({ metadataProviders: [launchbox, igdb] });
+      try {
+        const { token } = await register(local.app);
+        const search = await local.app.inject({
+          method: "GET",
+          url: "/search?q=Hades",
+          headers: auth(token),
+        });
+        expect(search.statusCode).toBe(200);
+        expect(search.json()).toMatchObject({
+          source: "igdb",
+          results: [{ externalId: "777", name: "Hades" }],
+        });
+        expect(launchbox.calls).toHaveLength(1);
+        expect(igdb.calls).toHaveLength(1);
+
+        const wish = await local.app.inject({
+          method: "POST",
+          url: "/wishlist/items/metadata",
+          headers: auth(token),
+          payload: { candidate, platform: "Nintendo Switch", notes: "En oferta" },
+        });
+        expect(wish.statusCode).toBe(201);
+        expect(wish.json().item).toMatchObject({
+          platform: "Nintendo Switch",
+          notes: "En oferta",
+          product: null,
+          game: { name: "Hades", igdbId: 777, coverUrl: candidate.coverUrl },
+        });
+
+        const duplicate = await local.app.inject({
+          method: "POST",
+          url: "/wishlist/items/metadata",
+          headers: auth(token),
+          payload: { candidate, platform: "Nintendo Switch" },
+        });
+        expect(duplicate.statusCode).toBe(409);
+        expect(duplicate.json().error).toBe("ALREADY_WISHLISTED");
+
+        const library = await local.app.inject({
+          method: "POST",
+          url: "/library/items/metadata",
+          headers: auth(token),
+          payload: { candidate, platform: "Nintendo Switch" },
+        });
+        expect(library.statusCode).toBe(201);
+        expect(library.json().item).toMatchObject({
+          platform: "Nintendo Switch",
+          product: null,
+          game: { igdbId: 777 },
+        });
+
+        const ownedConflict = await local.app.inject({
+          method: "POST",
+          url: "/wishlist/items/metadata",
+          headers: auth(token),
+          payload: { candidate, platform: "Nintendo Switch" },
+        });
+        expect(ownedConflict.statusCode).toBe(409);
+        expect(ownedConflict.json().error).toBe("ALREADY_OWNED");
+      } finally {
+        await local.app.close();
+        local.sqlite.close();
+      }
+    });
+
+    it("returns empty search results and validates inputs", async () => {
+      const { app } = ctx;
+      const { token } = await register(app);
+
+      const empty = await app.inject({
+        method: "GET",
+        url: "/search?q=Nada",
+        headers: auth(token),
+      });
+      expect(empty.statusCode).toBe(200);
+      expect(empty.json()).toEqual({ results: [], source: null });
+
+      const badQuery = await app.inject({
+        method: "GET",
+        url: "/search?q=a",
+        headers: auth(token),
+      });
+      expect(badQuery.statusCode).toBe(400);
+
+      const badCandidate = await app.inject({
+        method: "POST",
+        url: "/library/items/metadata",
+        headers: auth(token),
+        payload: { candidate: { source: "igdb" } },
+      });
+      expect(badCandidate.statusCode).toBe(400);
+    });
+  });
+
   describe("multi-user library", () => {
     it("adds by barcode, isolates libraries per user, patches and deletes", async () => {
       const { app, provider } = ctx;

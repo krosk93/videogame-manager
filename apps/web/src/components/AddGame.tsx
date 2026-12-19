@@ -1,15 +1,24 @@
 import { useState, type FormEvent } from "react";
 import {
   api,
+  type GameMetadataCandidate,
   type LibraryItem,
   type LookupSuccess,
   type Ownership,
   type WishlistItem,
 } from "../api";
 import { CONDITIONS, PLATFORMS } from "../constants";
+import { coverStyle, initials } from "../format";
 import { Scanner } from "./Scanner";
 
 export type AddMode = "library" | "wishlist";
+type EntryMode = "code" | "name";
+
+function sourceLabel(source: string): string {
+  if (source === "launchbox") return "LaunchBox offline";
+  if (source === "igdb") return "IGDB";
+  return source;
+}
 
 interface Props {
   mode?: AddMode;
@@ -56,6 +65,22 @@ export function AddGame({ mode = "library", onAdded }: Props) {
   const [previewFields, setPreviewFields] = useState<PreviewFields>(EMPTY_PREVIEW);
   const [manual, setManual] = useState<ManualDraft | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [entryMode, setEntryMode] = useState<EntryMode>("code");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchPlatform, setSearchPlatform] = useState("");
+  const [searchResults, setSearchResults] = useState<GameMetadataCandidate[]>([]);
+  const [searchSource, setSearchSource] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [selected, setSelected] = useState<GameMetadataCandidate | null>(null);
+  const [selectedPlatform, setSelectedPlatform] = useState("");
+
+  function clearSearch() {
+    setSearchResults([]);
+    setSearchSource(null);
+    setSelected(null);
+    setSelectedPlatform("");
+    setSearching(false);
+  }
 
   function reset() {
     setCode("");
@@ -63,6 +88,90 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     setPreviewFields(EMPTY_PREVIEW);
     setManual(null);
     setError(null);
+    setSearchQuery("");
+    setSearchPlatform("");
+    clearSearch();
+  }
+
+  function changeEntryMode(next: EntryMode) {
+    setEntryMode(next);
+    setError(null);
+    setPreview(null);
+    setManual(null);
+    setScanning(false);
+    clearSearch();
+  }
+
+  async function runSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const query = searchQuery.trim();
+    if (query.length < 2) {
+      setError("Cal indicar almenys 2 caràcters per cercar.");
+      return;
+    }
+    setSearching(true);
+    setError(null);
+    setSearchResults([]);
+    setSearchSource(null);
+    setSelected(null);
+    try {
+      const res = await api.searchGames(query, searchPlatform || undefined);
+      setSearchResults(res.results);
+      setSearchSource(res.source);
+      if (res.results.length === 0) {
+        setError("Cap coincidència. Prova un altre títol o afegeix-lo pel codi de barres.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No s'ha pogut cercar el joc");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  function selectCandidate(candidate: GameMetadataCandidate) {
+    setSelected(candidate);
+    setSelectedPlatform(candidate.platforms[0] ?? PLATFORMS[0] ?? "Unknown");
+    setPreviewFields(EMPTY_PREVIEW);
+    setError(null);
+  }
+
+  function optionsForCandidate(candidate: GameMetadataCandidate): string[] {
+    const base = candidate.platforms.length > 0 ? candidate.platforms : PLATFORMS;
+    if (selectedPlatform && !base.includes(selectedPlatform)) {
+      return [selectedPlatform, ...base];
+    }
+    return base.length > 0 ? base : [selectedPlatform || "Unknown"];
+  }
+
+  async function addSelected() {
+    if (!selected) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const platform = selectedPlatform || selected.platforms[0] || "Unknown";
+      if (isWishlist) {
+        const res = await api.addWishlistByMetadata({
+          candidate: selected,
+          platform,
+          notes: previewFields.notes.trim() || undefined,
+        });
+        onAdded(res.item);
+      } else {
+        const res = await api.addByMetadata({
+          candidate: selected,
+          platform,
+          ownership: previewFields.ownership,
+          condition: previewFields.condition || undefined,
+          notes: previewFields.notes.trim() || undefined,
+        });
+        onAdded(res.item);
+      }
+      reset();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No s'ha pogut afegir el joc");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function runLookup(raw: string) {
@@ -173,62 +282,339 @@ export function AddGame({ mode = "library", onAdded }: Props) {
         <div>
           <p className="eyebrow">{isWishlist ? "Desitjos" : "Afegir"}</p>
           <h2 id="add-title" className="panel-title">
-            {isWishlist ? "Afegir a la llista de desitjos" : "Per codi de barres"}
+            {isWishlist ? "Afegir a desitjos" : "Afegir un joc"}
           </h2>
         </div>
       </div>
 
-      <form className="lookup-form" onSubmit={handleLookupSubmit}>
-        <div className="field">
-          <label className="label" htmlFor={`barcode-input-${mode}`}>
-            EAN / UPC
-          </label>
-          <div className="lookup-row">
-            <input
-              id={`barcode-input-${mode}`}
-              className="input mono"
-              inputMode="numeric"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="Ex. 5021290092723"
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-              disabled={busy || scanning}
-            />
-            <button
-              type="button"
-              className={`btn ghost scan-btn ${scanning ? "active" : ""}`}
-              onClick={() => setScanning((value) => !value)}
-              disabled={busy}
-              aria-pressed={scanning}
-            >
-              <CameraIcon />
-              {scanning ? "Tancar" : "Escanejar"}
-            </button>
-            <button
-              type="submit"
-              className="btn primary"
-              disabled={busy || scanning || !code.trim()}
-            >
-              {busy && !preview && !manual ? "Buscant…" : "Buscar"}
-            </button>
-          </div>
-          <p className="hint">
-            Accepta EAN-13, UPC-A, EAN-8 i GTIN-14. Primer es consulta el catàleg local
-            compartit; només si no hi és es crida al proveïdor extern.
-          </p>
-        </div>
-      </form>
+      <div className="segmented entry-switch" role="tablist" aria-label="Mètode d'alta">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={entryMode === "code"}
+          className={`segment ${entryMode === "code" ? "active" : ""}`}
+          onClick={() => changeEntryMode("code")}
+        >
+          Codi de barres
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={entryMode === "name"}
+          className={`segment ${entryMode === "name" ? "active" : ""}`}
+          onClick={() => changeEntryMode("name")}
+        >
+          Per nom
+        </button>
+      </div>
 
-      <Scanner
-        active={scanning}
-        onClose={() => setScanning(false)}
-        onDetected={(detected) => {
-          setScanning(false);
-          setCode(detected);
-          void runLookup(detected);
-        }}
-      />
+      {entryMode === "code" ? (
+        <>
+          <form className="lookup-form" onSubmit={handleLookupSubmit}>
+            <div className="field">
+              <label className="label" htmlFor={`barcode-input-${mode}`}>
+                EAN / UPC
+              </label>
+              <div className="lookup-row">
+                <input
+                  id={`barcode-input-${mode}`}
+                  className="input mono"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Ex. 5021290092723"
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  disabled={busy || scanning}
+                />
+                <button
+                  type="button"
+                  className={`btn ghost scan-btn ${scanning ? "active" : ""}`}
+                  onClick={() => setScanning((value) => !value)}
+                  disabled={busy}
+                  aria-pressed={scanning}
+                >
+                  <CameraIcon />
+                  {scanning ? "Tancar" : "Escanejar"}
+                </button>
+                <button
+                  type="submit"
+                  className="btn primary"
+                  disabled={busy || scanning || !code.trim()}
+                >
+                  {busy && !preview && !manual ? "Buscant…" : "Buscar"}
+                </button>
+              </div>
+              <p className="hint">
+                Accepta EAN-13, UPC-A, EAN-8 i GTIN-14. Primer es consulta el catàleg local
+                compartit; només si no hi és es crida al proveïdor extern.
+              </p>
+            </div>
+          </form>
+
+          <Scanner
+            active={scanning}
+            onClose={() => setScanning(false)}
+            onDetected={(detected) => {
+              setScanning(false);
+              setCode(detected);
+              void runLookup(detected);
+            }}
+          />
+        </>
+      ) : (
+        <>
+          <form className="lookup-form" onSubmit={runSearch}>
+            <div className="field">
+              <label className="label" htmlFor={`name-input-${mode}`}>
+                Nom del joc
+              </label>
+              <div className="lookup-row">
+                <input
+                  id={`name-input-${mode}`}
+                  className="input"
+                  type="search"
+                  autoComplete="off"
+                  placeholder="Ex. Zelda, Forspoken, Black Ops 4…"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  disabled={searching || busy}
+                />
+                <button
+                  type="submit"
+                  className="btn primary"
+                  disabled={searching || busy || searchQuery.trim().length < 2}
+                >
+                  {searching ? "Buscant…" : "Buscar"}
+                </button>
+              </div>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor={`search-platform-${mode}`}>
+                Plataforma (opcional)
+              </label>
+              <select
+                id={`search-platform-${mode}`}
+                className="input"
+                value={searchPlatform}
+                onChange={(event) => setSearchPlatform(event.target.value)}
+                disabled={searching || busy}
+              >
+                <option value="">Qualsevol plataforma</option>
+                {PLATFORMS.map((platform) => (
+                  <option key={platform} value={platform}>
+                    {platform}
+                  </option>
+                ))}
+              </select>
+              <p className="hint">
+                Es consulta primer el catàleg LaunchBox offline; si no hi ha resultats,
+                IGDB (si està configurat).
+              </p>
+            </div>
+          </form>
+
+          {searchResults.length > 0 ? (
+            <div className="search-results" role="list" aria-label="Resultats de la cerca">
+              {searchResults.map((candidate) => {
+                const key = `${candidate.source}:${candidate.externalId}`;
+                const isSelected =
+                  selected !== null &&
+                  selected.source === candidate.source &&
+                  selected.externalId === candidate.externalId;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="listitem"
+                    className={`search-result ${isSelected ? "active" : ""}`}
+                    onClick={() => selectCandidate(candidate)}
+                  >
+                    <span className="search-result-cover" aria-hidden="true">
+                      {candidate.coverUrl ? (
+                        <img src={candidate.coverUrl} alt="" loading="lazy" />
+                      ) : (
+                        <span>{initials(candidate.name)}</span>
+                      )}
+                    </span>
+                    <span className="search-result-body">
+                      <span className="search-result-title">{candidate.name}</span>
+                      <span className="search-result-meta">
+                        {[
+                          candidate.platforms[0],
+                          candidate.releaseDate?.slice(0, 4),
+                          sourceLabel(candidate.source),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </span>
+                    {isSelected ? <span className="badge verified">Seleccionat</span> : null}
+                  </button>
+                );
+              })}
+              {searchSource ? (
+                <p className="source-line">Resultats de: {sourceLabel(searchSource)}</p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {selected ? (
+            <div className="result-card">
+              <div className="result-head">
+                <div className="result-with-cover">
+                  <div
+                    className="result-cover"
+                    style={coverStyle(
+                      selected.coverUrl,
+                      `${selected.source}:${selected.externalId}`,
+                    )}
+                  >
+                    {selected.coverUrl ? (
+                      <img src={selected.coverUrl} alt="" loading="lazy" />
+                    ) : (
+                      <span>{initials(selected.name)}</span>
+                    )}
+                  </div>
+                  <div>
+                    <p className="eyebrow">Seleccionat · {sourceLabel(selected.source)}</p>
+                    <h3 className="result-title">{selected.name}</h3>
+                    {selected.summary ? (
+                      <p className="result-sub result-summary">{selected.summary}</p>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              <div className="badges result-meta">
+                {selected.developer ? (
+                  <span className="badge subtle">{selected.developer}</span>
+                ) : null}
+                {selected.releaseDate ? (
+                  <span className="badge subtle">{selected.releaseDate}</span>
+                ) : null}
+                {selected.genres.slice(0, 3).map((genre) => (
+                  <span key={genre} className="badge subtle">
+                    {genre}
+                  </span>
+                ))}
+              </div>
+
+              <div className="form-grid">
+                <div className="field">
+                  <label className="label" htmlFor="selected-platform">
+                    Plataforma
+                  </label>
+                  <select
+                    id="selected-platform"
+                    className="input"
+                    value={selectedPlatform}
+                    onChange={(event) => setSelectedPlatform(event.target.value)}
+                    disabled={busy}
+                  >
+                    {optionsForCandidate(selected).map((platform) => (
+                      <option key={platform} value={platform}>
+                        {platform}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {!isWishlist ? (
+                  <>
+                    <div className="field">
+                      <label className="label" htmlFor="selected-ownership">
+                        Format
+                      </label>
+                      <select
+                        id="selected-ownership"
+                        className="input"
+                        value={previewFields.ownership}
+                        onChange={(event) =>
+                          setPreviewFields({
+                            ...previewFields,
+                            ownership: event.target.value as Ownership,
+                          })
+                        }
+                        disabled={busy}
+                      >
+                        <option value="physical">Físic</option>
+                        <option value="digital">Digital</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label className="label" htmlFor="selected-condition">
+                        Condició
+                      </label>
+                      <select
+                        id="selected-condition"
+                        className="input"
+                        value={previewFields.condition}
+                        onChange={(event) =>
+                          setPreviewFields({ ...previewFields, condition: event.target.value })
+                        }
+                        disabled={busy}
+                      >
+                        <option value="">No especificada</option>
+                        {CONDITIONS.map((condition) => (
+                          <option key={condition} value={condition}>
+                            {condition}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                ) : null}
+                <div className="field span-2">
+                  <label className="label" htmlFor="selected-notes">
+                    Notes
+                  </label>
+                  <input
+                    id="selected-notes"
+                    className="input"
+                    type="text"
+                    placeholder={
+                      isWishlist
+                        ? "Prioritat, preu objectiu, botiga on el vas veure…"
+                        : "Edició, botiga, estat de la caixa…"
+                    }
+                    value={previewFields.notes}
+                    onChange={(event) =>
+                      setPreviewFields({ ...previewFields, notes: event.target.value })
+                    }
+                    disabled={busy}
+                  />
+                </div>
+              </div>
+
+              <div className="result-actions">
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => void addSelected()}
+                  disabled={busy}
+                >
+                  {busy
+                    ? "Afegint…"
+                    : isWishlist
+                      ? "Afegir a desitjos"
+                      : "Afegir a la biblioteca"}
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => {
+                    setSelected(null);
+                    setError(null);
+                  }}
+                  disabled={busy}
+                >
+                  Cancel·lar
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </>
+      )}
 
       {error ? (
         <div className="error-banner" role="alert">

@@ -191,7 +191,7 @@ export function Library({ items, loading, error, onDelete }: Props) {
                       {item.product.edition ? ` · ${item.product.edition}` : ""}
                     </p>
                   ) : (
-                    <p className="meta-line">Entrada manual sense codi de barres</p>
+                    <p className="meta-line">Sense codi de barres (afegit per nom o manualment)</p>
                   )}
 
                   {item.notes ? <p className="notes">{item.notes}</p> : null}

@@ -140,6 +140,40 @@ export function createLaunchBoxProvider(options: LaunchBoxProviderOptions): Game
         }
       }
 
+      // Partial title search for the "add by name" flow: prefix first, then substring.
+      const fallbackStatement = database.prepare(`
+        SELECT g.id, g.name, g.platform, g.platform_norm, g.release_date,
+               g.overview, g.developer, g.publisher, g.genres, g.esrb, g.max_players, g.release_type,
+               CASE WHEN @platform <> '' AND g.platform_norm = @platform THEN 0 ELSE 1 END AS platform_rank,
+               CASE WHEN g.name_norm = @q THEN 0 WHEN g.name_norm LIKE @prefix THEN 1 ELSE 2 END AS match_rank
+        FROM games g
+        WHERE g.name_norm LIKE @pattern
+           OR g.id IN (SELECT game_id FROM alternate_names WHERE name_norm LIKE @pattern)
+        ORDER BY
+          platform_rank ASC,
+          match_rank ASC,
+          CASE WHEN g.release_type IS NULL OR g.release_type IN ('Released', '') THEN 0 ELSE 1 END ASC,
+          length(g.name_norm) ASC,
+          g.release_date DESC,
+          g.name ASC
+        LIMIT @limit
+      `);
+
+      for (const q of candidates) {
+        for (const pattern of [`${q}%`, `%${q}%`]) {
+          const rows = fallbackStatement.all({
+            q,
+            prefix: `${q}%`,
+            pattern,
+            platform,
+            limit,
+          }) as LaunchBoxGameRow[];
+          if (rows.length > 0) {
+            return rows.map((row) => toMetadata(database, row));
+          }
+        }
+      }
+
       return [];
     },
   };

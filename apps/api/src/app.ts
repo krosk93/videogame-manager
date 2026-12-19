@@ -26,6 +26,7 @@ import {
   InvalidBarcodeError,
   ProviderUnavailableError,
   type BarcodeProvider,
+  type GameMetadata,
   type GameMetadataProvider,
 } from "@vgm/providers";
 import {
@@ -92,6 +93,46 @@ function parseOwnership(value: unknown, fallback: Ownership | null): Ownership |
 function parseStatus(value: unknown, fallback: ItemStatus | null): ItemStatus | null {
   if (value === undefined) return fallback;
   return (ITEM_STATUSES as readonly string[]).includes(String(value)) ? (value as ItemStatus) : null;
+}
+
+function parseMetadataCandidate(value: unknown): GameMetadata | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const source = asText(raw.source, 40);
+  const externalId = asText(raw.externalId, 80);
+  const name = asText(raw.name, 200);
+  if (!source || !externalId || !name) return null;
+
+  const cover = asText(raw.coverUrl, 1000);
+  const coverUrl = cover && /^https?:\/\//i.test(cover) ? cover : null;
+  const genres = Array.isArray(raw.genres)
+    ? raw.genres
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .slice(0, 20)
+    : [];
+  const platforms = Array.isArray(raw.platforms)
+    ? raw.platforms
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .slice(0, 20)
+    : [];
+
+  return {
+    source,
+    externalId,
+    name,
+    summary: asText(raw.summary, 5000),
+    coverUrl,
+    releaseDate: asText(raw.releaseDate, 40),
+    developer: asText(raw.developer, 120),
+    publisher: asText(raw.publisher, 120),
+    genres,
+    platforms,
+    esrb: asText(raw.esrb, 40),
+  };
 }
 
 function sendCatalogError(error: unknown, reply: FastifyReply): boolean {
@@ -502,6 +543,35 @@ export function buildApp(options: BuildAppOptions) {
     },
   );
 
+  app.get<{ Querystring: { q?: string; platform?: string; limit?: string } }>(
+    "/search",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const query = asText(request.query?.q, 120);
+      if (!query || query.length < 2) {
+        return reply
+          .code(400)
+          .send({ error: "INVALID_QUERY", message: "Cal indicar almenys 2 caràcters" });
+      }
+      const platform = asText(request.query?.platform, 80);
+      const parsedLimit = Number.parseInt(String(request.query?.limit ?? "8"), 10);
+      const limit = Number.isFinite(parsedLimit) ? Math.min(20, Math.max(1, parsedLimit)) : 8;
+
+      // Priority order: LaunchBox offline first, then IGDB (if configured).
+      for (const provider of options.metadataProviders ?? []) {
+        try {
+          const results = await provider.searchGames(query, { platform, limit });
+          if (results.length > 0) {
+            return { results: results.slice(0, limit), source: provider.name };
+          }
+        } catch {
+          // A failing provider must not block the next one in the priority chain.
+        }
+      }
+      return { results: [], source: null };
+    },
+  );
+
   app.get<{ Querystring: { q?: string } }>(
     "/igdb/search",
     { preHandler: requireUser },
@@ -671,6 +741,51 @@ export function buildApp(options: BuildAppOptions) {
       return reply.code(201).send({
         item: itemDto({ item, game: manual.game, product: manual.product }),
       });
+    },
+  );
+
+  app.post<{ Body: Record<string, unknown> }>(
+    "/library/items/metadata",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const body = request.body ?? {};
+      const candidate = parseMetadataCandidate(body.candidate);
+      if (!candidate) {
+        return reply.code(400).send({
+          error: "INVALID_CANDIDATE",
+          message: "Cal indicar una candidata vàlida (source, externalId i name)",
+        });
+      }
+
+      const ownership = parseOwnership(body.ownership, "physical");
+      if (!ownership) {
+        return reply
+          .code(400)
+          .send({ error: "INVALID_OWNERSHIP", message: "ownership ha de ser physical o digital" });
+      }
+      const status = parseStatus(body.status, "owned");
+      if (!status) {
+        return reply.code(400).send({ error: "INVALID_STATUS", message: "status no vàlid" });
+      }
+
+      const game = catalog.upsertMetadataCandidate(candidate);
+      const nowIso = new Date().toISOString();
+      const item: LibraryItemRow = {
+        id: randomUUID(),
+        userId: request.user!.id,
+        gameId: game.id,
+        productId: null,
+        platform: asText(body.platform, 80) ?? candidate.platforms[0] ?? "Unknown",
+        ownership,
+        status,
+        condition: asText(body.condition, 80),
+        notes: asText(body.notes, 2000),
+        acquiredAt: asText(body.acquiredAt, 40),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.insert(libraryItems).values(item).run();
+      return reply.code(201).send({ item: itemDto({ item, game, product: null }) });
     },
   );
 
@@ -857,6 +972,34 @@ export function buildApp(options: BuildAppOptions) {
         request.user!,
         manual.game,
         manual.product,
+        platform,
+        asText(body.notes, 2000),
+        reply,
+      );
+      if (!created) return;
+      return reply.code(201).send({ item: created });
+    },
+  );
+
+  app.post<{ Body: Record<string, unknown> }>(
+    "/wishlist/items/metadata",
+    { preHandler: requireUser },
+    async (request, reply) => {
+      const body = request.body ?? {};
+      const candidate = parseMetadataCandidate(body.candidate);
+      if (!candidate) {
+        return reply.code(400).send({
+          error: "INVALID_CANDIDATE",
+          message: "Cal indicar una candidata vàlida (source, externalId i name)",
+        });
+      }
+
+      const game = catalog.upsertMetadataCandidate(candidate);
+      const platform = asText(body.platform, 80) ?? candidate.platforms[0] ?? "Unknown";
+      const created = insertWishlistItem(
+        request.user!,
+        game,
+        null,
         platform,
         asText(body.notes, 2000),
         reply,

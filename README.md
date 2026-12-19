@@ -149,10 +149,13 @@ no requereixen sessió.
 | POST | `/auth/logout` | Tanca la sessió i esborra la cookie |
 | GET | `/auth/me` | Usuari autenticat |
 | GET | `/lookup/:code` | Lookup cache-first. 404 `LOOKUP_NOT_FOUND` si no apareix; 503 `PROVIDER_UNAVAILABLE` si el proveïdor falla |
-| GET | `/igdb/search?q=…` | Cerca candidats a IGDB (requereix IGDB configurat). 503 `IGDB_NOT_CONFIGURED` si no ho està |
+| GET | `/search?q=…&platform=…&limit=…` | Cerca per nom. LaunchBox offline primer (exacte/àlies/prefix/subcadena) i IGDB com a fallback. Retorna `{ results, source }` |
+| GET | `/igdb/search?q=…` | Cerca candidats directament a IGDB (requereix IGDB configurat). 503 `IGDB_NOT_CONFIGURED` si no ho està |
 | GET | `/library` | Llista els jocs de l'usuari |
 | POST | `/library/items` | `{ code, ownership?, condition?, notes?, platform? }` → resol el codi i l'afegeix |
 | POST | `/library/items/manual` | `{ title, code?, platform?, ownership?, condition?, notes? }` → alta o correcció manual |
+| POST | `/library/items/metadata` | `{ candidate, platform?, ownership?, condition?, notes? }` → afegeix un joc triat d'una cerca per nom (sense producte/GTIN) |
+| POST | `/wishlist/items/metadata` | `{ candidate, platform?, notes? }` → afegeix un joc triat d'una cerca per nom als desitjos |
 | PATCH | `/library/items/:id` | Actualitza `ownership`, `status`, `condition`, `notes`, `platform`, `acquiredAt` |
 | DELETE | `/library/items/:id` | Elimina un element de la biblioteca |
 | GET | `/wishlist` | Llista de desitjos + `groups` per plataforma (`?platform=` per filtrar) |
@@ -244,7 +247,11 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 
 - Pestanyes **Biblioteca**, **Desitjos** i **Compartir** a la barra superior (amb comptadors).
 - Biblioteca amb estadístiques (jocs, títols, físics, digitals), filtre i eliminació.
-- Afegir per EAN/UPC o manualment, tant a la biblioteca com a la llista de desitjos.
+- Afegir per **codi de barres**, per **nom** o manualment, tant a la biblioteca com a la
+  llista de desitjos.
+  - Pestanya **Per nom**: cerca per títol (i plataforma opcional); resultats de LaunchBox
+    offline primer i IGDB com a fallback; selecció del candidat, tria de plataforma
+    (totes les del joc o la de LaunchBox), format/condició/notes i alta sense GTIN.
 - **Llista de desitjos**:
   - Agrupada per plataformes, amb xips de filtre per plataforma i comptadors.
   - Permet moure un joc d'una plataforma a una altra des del mateix desitjos.
@@ -305,11 +312,13 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 - `packages/providers`: 25 tests (normalització GTIN, dígit de control, inferència de
   plataforma, neteja de títols, UPCitemdb, Barcode Report, Vault, EAN-Search, Barcode
   Lookup i IGDB amb `fetch` mockejat).
-- `packages/launchbox`: 3 tests (importació XML→SQLite, noms alternatius, preferència de
-  plataforma, Stripping d'edició, tria de portada per regió i DB absent).
-- `apps/api`: 21 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
+- `packages/launchbox`: 4 tests (importació XML→SQLite, noms alternatius, preferència de
+  plataforma, Stripping d'edició, cerca parcial per prefix/subcadena, tria de portada per
+  regió i DB absent).
+- `apps/api`: 24 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
   token, multi-usuari, cache-first, cache negativa, alta manual, prioritat LaunchBox →
-  IGDB, fallback IGDB, IGDB caigut, cerca IGDB, desitjos agrupats/moguts/duplicats/
+  IGDB, fallback IGDB, IGDB caigut, cerca IGDB, cerca per nom amb prioritat/fallback,
+  alta per metadata a biblioteca i desitjos, desitjos agrupats/moguts/duplicats/
   convertits, compartició pública i privadesa).
 - Verificat manualment: `pnpm launchbox:sync` (194.147 jocs / 72.542 àlies / 376.591
   portades), consultes reals de LaunchBox per als 5 codis seed, portades 200 al CDN,

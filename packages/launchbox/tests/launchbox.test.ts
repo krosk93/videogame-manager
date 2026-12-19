@@ -129,4 +129,15 @@ describe("LaunchBox offline catalog", () => {
     const missing = createLaunchBoxProvider({ dbPath: path.join(dir, "missing.db") });
     expect(await missing.searchGames("Gran Turismo")).toEqual([]);
   });
+
+  it("finds games by partial title for the add-by-name flow", async () => {
+    const provider = createLaunchBoxProvider({ dbPath });
+
+    const prefix = await provider.searchGames("Gran Tur", { platform: "PlayStation" });
+    expect(prefix[0]?.externalId).toBe("5632");
+    expect(prefix[0]?.name).toBe("Gran Turismo");
+
+    const substring = await provider.searchGames("Turismo", { limit: 3 });
+    expect(substring.some((game) => game.externalId === "5632")).toBe(true);
+  });
 });
