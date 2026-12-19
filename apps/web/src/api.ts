@@ -154,6 +154,8 @@ if (typeof window !== "undefined") {
   }
 }
 
+import { apiUrl } from "./runtimeConfig";
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
@@ -163,10 +165,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await fetch(apiUrl(path), {
       ...init,
       headers,
-      credentials: "same-origin",
+      credentials: "include",
     });
   } catch {
     throw new ApiError("No s'ha pogut connectar amb l'API. Està en marxa?", 0);

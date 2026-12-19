@@ -65,8 +65,13 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    environment:
+      # Empty (default) = same-origin "/api" via this container's nginx proxy.
+      # For a separate API origin (e.g. https://api.example.com), set API_BASE_URL
+      # in .env and route that host's /api to the web container too.
+      API_BASE_URL: ${API_BASE_URL:-}
     ports:
-      - "${WEB_PORT:-8080}:8080"
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
       interval: 30s

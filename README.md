@@ -328,16 +328,19 @@ docker compose pull
 docker compose up -d
 ```
 
-- Web: <http://localhost:8080> (canvia `WEB_PORT` si cal).
+- Web: <http://localhost:8080> (canvia `WEB_BIND`/`WEB_PORT` si cal; per defecte només
+  escolta a `127.0.0.1` perquè hi posis el proxy invers al davant).
 - Dades persistents al volum `app-data` muntat a `/data`: `videogames.db`,
   `launchbox/launchbox.db` i `launchbox/Metadata.zip`.
 - **Primer arrencada**: l'entrypoint de l'API descarrega `Metadata.zip` (~107 MB) i
   importa el catàleg LaunchBox dins el volum (~1–2 min). És best-effort: si falla,
   l'API arrenca igualment. Posa `LAUNCHBOX_AUTO_SYNC=0` per saltar-ho; per refrescar el
   catàleg més tard: `docker compose run --rm api /app/apps/api/node_modules/.bin/tsx /app/packages/launchbox/src/sync.ts --refresh`.
-- **HTTPS**: posa un reverse proxy TLS (Caddy, Traefik, Nginx…) davant de `web` i
-  configura `PUBLIC_URL=https://el-teu-domini` i `COOKIE_SECURE=1`. El proxy ha de
-  reenviar `X-Forwarded-Proto: https` i mantenir el `Host` original.
+- **HTTPS**: posa un reverse proxy TLS (Caddy, Traefik, Nginx…) al davant. El cas
+  recomanat és **same-origin**: el proxy reenvia tot el domini (inclòs `/api`) a
+  `127.0.0.1:8080` del contenidor `web`; `web` reenvia `/api/` cap a l'API. Configura
+  `PUBLIC_URL=https://el-teu-domini` i `COOKIE_SECURE=1`. El proxy ha de mantenir el
+  `Host` original (`Host $host`/`X-Forwarded-Host`).
 - **Sense baixar imatges de GHCR** (desenvolupament o servidor amb codi): `docker compose up -d --build`.
 - `docker compose up -d` amb imatges locals existents no torna a construir; usa
   `docker compose pull` per actualitzar o `IMAGE_TAG=<tag>` per fixar una versió.
@@ -348,6 +351,53 @@ docker compose up -d
   usuari `node` amb `no-new-privileges`.
 - Arquitectura publicada: `linux/amd64`. Per afegir `linux/arm64`, amplia la matriu de
   `platforms` del workflow (cal `docker/setup-qemu-action`).
+
+### URI de l'API des del frontend
+
+El frontend no porta cap URL d'API compilada: `apps/web/src/runtimeConfig.ts` llegeix
+`window.__VGM_CONFIG__.apiBaseUrl` del fitxer `/config.js`, que es carrega abans del
+bundle. Si és buit (per defecte), les peticions són **relatives** (`/api/...`).
+
+- **Desenvolupament**: `apps/web/public/config.js` té `apiBaseUrl: ""` i Vite fa proxy
+  de `/api` cap a `http://127.0.0.1:3001` (`vite.config.ts`). No cal tocar res.
+- **Docker**: el script `apps/web/docker-entrypoint.d/40-vgm-config.sh` s'executa a
+  l'arrencada del contenidor `web`, genera `/usr/share/nginx/html/config.js` a partir de
+  la variable `API_BASE_URL` i ajusta la CSP (`connect-src`) si l'API és en un altre
+  origen. No cal reconstruir la imatge per canviar-ho: reinicia el contenidor.
+
+**Cas A — same-origin (recomanat, un sol domini + proxy TLS):**
+- Deixa `API_BASE_URL` buit.
+- El proxy TLS reenvia `https://games.example.com/*` a `127.0.0.1:8080` (contenidor `web`).
+- `web` serveix la SPA i reenvia `/api/` a `api:3001`.
+- `.env`: `PUBLIC_URL=https://games.example.com`, `COOKIE_SECURE=1`, `WEB_BIND=127.0.0.1`, `WEB_PORT=8080`.
+- L'API rep `Origin: https://games.example.com` (permès per CORS/CSRF gràcies a
+  `PUBLIC_URL`) i la cookie `vgm_session` és first-party `Secure; HttpOnly; SameSite=Lax`.
+- Exemple Caddy:
+  ```caddyfile
+  games.example.com {
+      reverse_proxy 127.0.0.1:8080
+  }
+  ```
+
+**Cas B — API en un altre origen (p. ex. subdomini):**
+- `.env`: `API_BASE_URL=https://api.example.com`, `PUBLIC_URL=https://app.example.com`,
+  `COOKIE_SECURE=1`.
+- El frontend crida `https://api.example.com/api/...` amb `credentials: "include"` i la
+  CSP afegeix automàticament `https://api.example.com` a `connect-src`.
+- L'API ha de rebre l'origen `https://app.example.com` (ho fa amb `PUBLIC_URL`) i
+  respondre CORS amb `Access-Control-Allow-Credentials: true`.
+- Pots encaminar també `api.example.com` al contenidor `web` (`/api` ja fa de proxy cap a
+  `api:3001`), o exposar la API directament al proxy. La cookie és host-only de
+  `api.example.com`: perquè el navegador l'enviï amb `SameSite=Lax`, els dos hostnames
+  han de compartir domini registrable (`app.example.com` + `api.example.com`). Un domini
+  completament diferent requeriria `SameSite=None` (no recomanat aquí).
+
+Validació ràpida:
+```bash
+curl -s https://games.example.com/config.js          # window.__VGM_CONFIG__ = { apiBaseUrl: "" }
+curl -sI https://games.example.com/ | grep -i content-security-policy
+curl -sI https://games.example.com/api/health
+```
 
 ### GitHub Actions
 

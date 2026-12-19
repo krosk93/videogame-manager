@@ -29,9 +29,13 @@ RUN pnpm --filter @vgm/web build
 # ---------------------------------------------------------------------------
 FROM nginx:1.27-alpine AS runtime
 
-RUN rm -f /etc/nginx/conf.d/default.conf
+RUN rm -f /etc/nginx/conf.d/default.conf \
+    && mkdir -p /etc/nginx/snippets
 
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY apps/web/nginx-security-headers.conf /etc/nginx/snippets/vgm-security-headers.conf
+COPY apps/web/docker-entrypoint.d/40-vgm-config.sh /docker-entrypoint.d/40-vgm-config.sh
+RUN chmod +x /docker-entrypoint.d/40-vgm-config.sh
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
 
 EXPOSE 8080
