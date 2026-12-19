@@ -27,6 +27,8 @@ import {
   InvalidBarcodeError,
   InvalidTitleCodeError,
   ProviderUnavailableError,
+  canonicalizePlatform,
+  canonicalizePlatforms,
   formatTitleCode,
   isTitleCode,
   type BarcodeProvider,
@@ -92,6 +94,19 @@ function asText(value: unknown, maxLength: number): string | null {
   return trimmed.slice(0, maxLength);
 }
 
+function parsePlatform(value: unknown): string | null {
+  const text = asText(value, 80);
+  return text ? canonicalizePlatform(text) : null;
+}
+
+function platformOrFallback(value: string | null | undefined, fallback = "Other"): string {
+  return canonicalizePlatform(value) ?? fallback;
+}
+
+function normalizeMetadataCandidate(candidate: GameMetadata): GameMetadata {
+  return { ...candidate, platforms: canonicalizePlatforms(candidate.platforms) };
+}
+
 function parseOwnership(value: unknown, fallback: Ownership | null): Ownership | null {
   if (value === undefined) return fallback;
   return value === "physical" || value === "digital" ? value : null;
@@ -119,13 +134,15 @@ function parseMetadataCandidate(value: unknown): GameMetadata | null {
         .filter(Boolean)
         .slice(0, 20)
     : [];
-  const platforms = Array.isArray(raw.platforms)
-    ? raw.platforms
-        .filter((item): item is string => typeof item === "string")
-        .map((item) => item.trim())
-        .filter(Boolean)
-        .slice(0, 20)
-    : [];
+  const platforms = canonicalizePlatforms(
+    Array.isArray(raw.platforms)
+      ? raw.platforms
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.trim())
+          .filter(Boolean)
+          .slice(0, 20)
+      : [],
+  );
 
   return {
     source,
@@ -161,7 +178,7 @@ function productDto(product: ProductRow) {
     code: product.code,
     format: product.codeFormat,
     title: product.title,
-    platform: product.platform,
+    platform: canonicalizePlatform(product.platform),
     region: product.region,
     edition: product.edition,
     source: product.source,
@@ -203,7 +220,7 @@ function titleCodeDto(row: TitleCodeRow) {
   return {
     code: row.displayCode,
     normalizedCode: row.code,
-    platform: row.platform,
+    platform: canonicalizePlatform(row.platform),
     region: row.region,
     releaseYear: row.releaseYear,
     source: row.source,
@@ -255,7 +272,7 @@ function wishlistItemDto(row: {
   const { item, game, product } = row;
   return {
     id: item.id,
-    platform: item.platform,
+    platform: platformOrFallback(item.platform),
     notes: item.notes,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
@@ -320,7 +337,7 @@ function itemDto(row: { item: LibraryItemRow; game: GameRow; product: ProductRow
   const { item, game, product } = row;
   return {
     id: item.id,
-    platform: item.platform,
+    platform: platformOrFallback(item.platform),
     ownership: item.ownership,
     status: item.status,
     condition: item.condition,
@@ -421,7 +438,9 @@ export function buildApp(options: BuildAppOptions) {
   }
 
   function samePlatform(a: string, b: string): boolean {
-    return a.trim().toLowerCase() === b.trim().toLowerCase();
+    const left = (canonicalizePlatform(a) ?? a.trim()).toLowerCase();
+    const right = (canonicalizePlatform(b) ?? b.trim()).toLowerCase();
+    return left === right;
   }
 
   function ownsGameOnPlatform(userId: string, gameId: string, platform: string): boolean {
@@ -450,14 +469,15 @@ export function buildApp(options: BuildAppOptions) {
     notes: string | null,
     reply: FastifyReply,
   ) {
-    if (ownsGameOnPlatform(user.id, game.id, platform)) {
+    const platformName = platformOrFallback(platform);
+    if (ownsGameOnPlatform(user.id, game.id, platformName)) {
       reply.code(409).send({
         error: "ALREADY_OWNED",
         message: "Ja tens aquest joc en aquesta plataforma a la biblioteca",
       });
       return null;
     }
-    if (hasWishlistDuplicate(user.id, game.id, platform)) {
+    if (hasWishlistDuplicate(user.id, game.id, platformName)) {
       reply.code(409).send({
         error: "ALREADY_WISHLISTED",
         message: "Aquest joc ja és a la teva llista de desitjos per a aquesta plataforma",
@@ -471,7 +491,7 @@ export function buildApp(options: BuildAppOptions) {
       userId: user.id,
       gameId: game.id,
       productId: product?.id ?? null,
-      platform,
+      platform: platformName,
       notes,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -617,7 +637,7 @@ export function buildApp(options: BuildAppOptions) {
           .code(400)
           .send({ error: "INVALID_QUERY", message: "Cal indicar almenys 2 caràcters" });
       }
-      const platform = asText(request.query?.platform, 80);
+      const platform = parsePlatform(request.query?.platform);
       const parsedLimit = Number.parseInt(String(request.query?.limit ?? "8"), 10);
       const limit = Number.isFinite(parsedLimit) ? Math.min(20, Math.max(1, parsedLimit)) : 8;
 
@@ -639,7 +659,9 @@ export function buildApp(options: BuildAppOptions) {
                   developer: g.developer,
                   publisher: g.publisher,
                   genres: parseGenres(g.genres),
-                  platforms: outcome.titleCode.platform ? [outcome.titleCode.platform] : [],
+                  platforms: canonicalizePlatforms(
+                    outcome.titleCode.platform ? [outcome.titleCode.platform] : [],
+                  ),
                   esrb: g.esrb,
                 },
               ],
@@ -660,7 +682,10 @@ export function buildApp(options: BuildAppOptions) {
         try {
           const results = await provider.searchGames(query, { platform, limit });
           if (results.length > 0) {
-            return { results: results.slice(0, limit), source: provider.name };
+            return {
+              results: results.slice(0, limit).map(normalizeMetadataCandidate),
+              source: provider.name,
+            };
           }
         } catch {
           // A failing provider must not block the next one in the priority chain.
@@ -687,7 +712,7 @@ export function buildApp(options: BuildAppOptions) {
       }
       try {
         const results = await igdbProvider.searchGames(query, { limit: 5 });
-        return { results };
+        return { results: results.map(normalizeMetadataCandidate) };
       } catch (error) {
         if (error instanceof ProviderUnavailableError) {
           return reply
@@ -738,7 +763,7 @@ export function buildApp(options: BuildAppOptions) {
           .code(400)
           .send({ error: "INVALID_STATUS", message: "status no vàlid" });
       }
-      const platformInput = asText(body.platform, 80);
+      const platformInput = parsePlatform(body.platform);
 
       if (isTitleCode(code)) {
         let tc;
@@ -766,7 +791,7 @@ export function buildApp(options: BuildAppOptions) {
           userId: request.user!.id,
           gameId: tc.game.id,
           productId: null,
-          platform: platformInput ?? tc.titleCode.platform ?? "Unknown",
+          platform: platformOrFallback(platformInput ?? tc.titleCode.platform),
           ownership,
           status,
           condition: asText(body.condition, 80),
@@ -808,7 +833,7 @@ export function buildApp(options: BuildAppOptions) {
         userId: request.user!.id,
         gameId: outcome.game.id,
         productId: outcome.product.id,
-        platform: platformInput ?? outcome.product.platform ?? "Unknown",
+        platform: platformOrFallback(platformInput ?? outcome.product.platform),
         ownership,
         status,
         condition: asText(body.condition, 80),
@@ -847,7 +872,7 @@ export function buildApp(options: BuildAppOptions) {
       }
 
       const code = asText(body.code, 64);
-      const platformInput = asText(body.platform, 80);
+      const platformInput = parsePlatform(body.platform);
       let manual: ManualProductResult;
       try {
         manual = await catalog.upsertManualProduct({
@@ -868,7 +893,9 @@ export function buildApp(options: BuildAppOptions) {
         userId: request.user!.id,
         gameId: manual.game.id,
         productId: manual.product?.id ?? null,
-        platform: platformInput ?? manual.product?.platform ?? manual.titleCode?.platform ?? "Unknown",
+        platform: platformOrFallback(
+          platformInput ?? manual.product?.platform ?? manual.titleCode?.platform,
+        ),
         ownership,
         status,
         condition: asText(body.condition, 80),
@@ -910,7 +937,8 @@ export function buildApp(options: BuildAppOptions) {
       }
 
       let game;
-      let platformDefault = candidate.platforms[0] ?? "Unknown";
+      let platformDefault = candidate.platforms[0] ?? "Other";
+      const requestedPlatform = parsePlatform(body.platform);
       if (candidate.source === "title_code") {
         let tc;
         try {
@@ -926,7 +954,7 @@ export function buildApp(options: BuildAppOptions) {
           });
         }
         game = tc.game;
-        platformDefault = tc.titleCode.platform ?? platformDefault;
+        platformDefault = canonicalizePlatform(tc.titleCode.platform) ?? platformDefault;
       } else {
         game = catalog.upsertMetadataCandidate(candidate);
       }
@@ -936,7 +964,7 @@ export function buildApp(options: BuildAppOptions) {
         userId: request.user!.id,
         gameId: game.id,
         productId: null,
-        platform: asText(body.platform, 80) ?? platformDefault,
+        platform: platformOrFallback(requestedPlatform ?? platformDefault),
         ownership,
         status,
         condition: asText(body.condition, 80),
@@ -986,7 +1014,7 @@ export function buildApp(options: BuildAppOptions) {
         patch.status = status;
       }
       if ("platform" in body) {
-        const platform = asText(body.platform, 80);
+        const platform = parsePlatform(body.platform);
         if (!platform) {
           return reply.code(400).send({ error: "INVALID_PLATFORM", message: "Plataforma no vàlida" });
         }
@@ -1069,7 +1097,7 @@ export function buildApp(options: BuildAppOptions) {
     "/wishlist",
     { preHandler: requireUser },
     async (request) => {
-      const platformFilter = asText(request.query?.platform, 80);
+      const platformFilter = parsePlatform(request.query?.platform);
       let rows = loadWishlistRows(request.user!.id);
       if (platformFilter) {
         rows = rows.filter((row) => samePlatform(row.item.platform, platformFilter));
@@ -1088,7 +1116,7 @@ export function buildApp(options: BuildAppOptions) {
       if (!code) {
         return reply.code(400).send({ error: "MISSING_CODE", message: "Cal indicar un codi EAN/UPC" });
       }
-      const platformInput = asText(body.platform, 80);
+      const platformInput = parsePlatform(body.platform);
 
       if (isTitleCode(code)) {
         let tc;
@@ -1114,7 +1142,7 @@ export function buildApp(options: BuildAppOptions) {
           request.user!,
           tc.game,
           null,
-          platformInput ?? tc.titleCode.platform ?? "Unknown",
+          platformOrFallback(platformInput ?? tc.titleCode.platform),
           asText(body.notes, 2000),
           reply,
         );
@@ -1142,7 +1170,7 @@ export function buildApp(options: BuildAppOptions) {
         });
       }
 
-      const platform = platformInput ?? outcome.product.platform ?? "Unknown";
+      const platform = platformOrFallback(platformInput ?? outcome.product.platform);
       const created = insertWishlistItem(
         request.user!,
         outcome.game,
@@ -1167,7 +1195,7 @@ export function buildApp(options: BuildAppOptions) {
       }
 
       const code = asText(body.code, 64);
-      const platformInput = asText(body.platform, 80);
+      const platformInput = parsePlatform(body.platform);
       let manual: ManualProductResult;
       try {
         manual = await catalog.upsertManualProduct({
@@ -1180,7 +1208,9 @@ export function buildApp(options: BuildAppOptions) {
         return;
       }
 
-      const platform = platformInput ?? manual.product?.platform ?? manual.titleCode?.platform ?? "Unknown";
+      const platform = platformOrFallback(
+        platformInput ?? manual.product?.platform ?? manual.titleCode?.platform,
+      );
       const created = insertWishlistItem(
         request.user!,
         manual.game,
@@ -1208,7 +1238,7 @@ export function buildApp(options: BuildAppOptions) {
       }
 
       let game;
-      let platformDefault = candidate.platforms[0] ?? "Unknown";
+      let platformDefault = candidate.platforms[0] ?? "Other";
       if (candidate.source === "title_code") {
         let tc;
         try {
@@ -1224,11 +1254,11 @@ export function buildApp(options: BuildAppOptions) {
           });
         }
         game = tc.game;
-        platformDefault = tc.titleCode.platform ?? platformDefault;
+        platformDefault = canonicalizePlatform(tc.titleCode.platform) ?? platformDefault;
       } else {
         game = catalog.upsertMetadataCandidate(candidate);
       }
-      const platform = asText(body.platform, 80) ?? platformDefault;
+      const platform = platformOrFallback(parsePlatform(body.platform) ?? platformDefault);
       const created = insertWishlistItem(
         request.user!,
         game,
@@ -1263,7 +1293,7 @@ export function buildApp(options: BuildAppOptions) {
       }
 
       if ("platform" in body) {
-        const platform = asText(body.platform, 80);
+        const platform = parsePlatform(body.platform);
         if (!platform) {
           return reply.code(400).send({ error: "INVALID_PLATFORM", message: "Plataforma no vàlida" });
         }

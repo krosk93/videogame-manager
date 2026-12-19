@@ -1,4 +1,5 @@
 import { cleanGameTitleForSearch } from "./normalize";
+import { canonicalizePlatforms } from "./platforms";
 import {
   ProviderUnavailableError,
   type GameMetadata,
@@ -68,9 +69,9 @@ function mapRawGame(raw: IgdbRawGame): GameMetadata | null {
   const genres = (raw.genres ?? [])
     .map((genre) => genre.name?.trim())
     .filter((name): name is string => Boolean(name));
-  const platforms = (raw.platforms ?? [])
-    .map((platform) => platform.name?.trim())
-    .filter((name): name is string => Boolean(name));
+  const platforms = canonicalizePlatforms(
+    (raw.platforms ?? []).map((platform) => platform.name),
+  );
 
   const releaseDate =
     typeof raw.first_release_date === "number"

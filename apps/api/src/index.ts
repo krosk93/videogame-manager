@@ -1,6 +1,7 @@
 import type { FastifyRequest } from "fastify";
 import { openDatabase, seedCatalog } from "@vgm/db";
 import { buildApp } from "./app";
+import { normalizeStoredPlatforms } from "./catalog";
 import { config } from "./config";
 import {
   buildBarcodeProviders,
@@ -10,6 +11,7 @@ import {
 
 const { db, sqlite } = openDatabase(config.databasePath);
 seedCatalog(db);
+normalizeStoredPlatforms(db);
 
 const providers = buildBarcodeProviders();
 const metadataProviders = buildMetadataProviders();

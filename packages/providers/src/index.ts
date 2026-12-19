@@ -1,4 +1,5 @@
 export * from "./normalize";
+export * from "./platforms";
 export * from "./titleCode";
 export * from "./types";
 export * from "./upcitemdb";

@@ -101,7 +101,7 @@ describe("LaunchBox offline catalog", () => {
       developer: "Treyarch",
       publisher: "Activision",
       genres: ["Shooter"],
-      platforms: ["Microsoft Xbox One"],
+      platforms: ["Xbox One"],
       esrb: "M - Mature",
     });
   });
@@ -111,7 +111,7 @@ describe("LaunchBox offline catalog", () => {
 
     const tekken = await provider.searchGames("Tekken 5", { platform: "PlayStation 2" });
     expect(tekken[0]?.externalId).toBe("3753");
-    expect(tekken[0]?.platforms).toEqual(["Sony Playstation 2"]);
+    expect(tekken[0]?.platforms).toEqual(["PlayStation 2"]);
 
     const platinum = await provider.searchGames("Tekken 5 Platinum", { platform: "PS2" });
     expect(platinum[0]?.externalId).toBe("3753");

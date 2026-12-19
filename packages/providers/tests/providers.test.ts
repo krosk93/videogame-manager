@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ProviderUnavailableError,
+  canonicalPlatformList,
+  canonicalizePlatform,
+  canonicalizePlatforms,
   cleanGameTitleForSearch,
   computeGtinCheckDigit,
   createBarcodeLookupProvider,
@@ -259,6 +262,39 @@ describe("EAN barcode providers", () => {
         normalized,
       ),
     ).toBeNull();
+  });
+});
+
+describe("platform canonicalization", () => {
+  it("maps LaunchBox/IGDB/manual aliases to one canonical label", () => {
+    expect(canonicalizePlatform("Sony Playstation 5")).toBe("PlayStation 5");
+    expect(canonicalizePlatform("Sony Playstation 2")).toBe("PlayStation 2");
+    expect(canonicalizePlatform("Sony PSP Minis")).toBe("PSP");
+    expect(canonicalizePlatform("Microsoft Xbox Series X/S")).toBe("Xbox Series X|S");
+    expect(canonicalizePlatform("Xbox Series X|S")).toBe("Xbox Series X|S");
+    expect(canonicalizePlatform("Nintendo Wii U")).toBe("Wii U");
+    expect(canonicalizePlatform("PC (Microsoft Windows)")).toBe("PC");
+    expect(canonicalizePlatform("Windows 3.X")).toBe("PC");
+    expect(canonicalizePlatform("Apple Mac OS")).toBe("macOS");
+    expect(canonicalizePlatform("Apple iOS")).toBe("iOS");
+    expect(canonicalizePlatform("Web Browser")).toBe("Web");
+    expect(canonicalizePlatform("Nintendo Famicom Disk System")).toBe("Famicom Disk System");
+    expect(canonicalizePlatform("SNK Neo Geo AES")).toBe("Neo Geo AES");
+    expect(canonicalizePlatform("NEC TurboGrafx-16")).toBe("TurboGrafx-16");
+    expect(canonicalizePlatform("3DO Interactive Multiplayer")).toBe("3DO");
+    expect(canonicalizePlatform("Philips CD-i")).toBe("CD-i");
+    expect(canonicalizePlatform("Atari 800")).toBe("Atari 8-bit");
+    expect(canonicalizePlatform("Microsoft MSX2")).toBe("MSX2");
+    expect(canonicalizePlatform("Unknown")).toBe("Other");
+    expect(canonicalizePlatform("  ")).toBeNull();
+  });
+
+  it("deduplicates canonicalized platform lists and exposes the canonical list", () => {
+    expect(
+      canonicalizePlatforms(["Sony Playstation 5", "PS5", "PlayStation 5", "PC", null]),
+    ).toEqual(["PlayStation 5", "PC"]);
+    expect(canonicalPlatformList()).toContain("PlayStation 5");
+    expect(canonicalPlatformList()).toContain("Xbox Series X|S");
   });
 });
 

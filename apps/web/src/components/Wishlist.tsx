@@ -15,7 +15,7 @@ interface Props {
 }
 
 function platformsFor(item: WishlistItem): string[] {
-  return PLATFORMS.includes(item.platform) ? PLATFORMS : [item.platform, ...PLATFORMS];
+  return PLATFORMS.includes(item.platform) ? [...PLATFORMS] : [item.platform, ...PLATFORMS];
 }
 
 export function Wishlist({

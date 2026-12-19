@@ -276,6 +276,7 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 
 - Pestanyes **Biblioteca**, **Desitjos** i **Compartir** a la barra superior (amb comptadors).
 - Biblioteca amb estadístiques (jocs, títols, físics, digitals), filtre i eliminació.
+- Plataformes amb noms canònics unificats a totes les vistes, formularis i desitjos.
 - Afegir per **codi de barres / codi de títol**, per **nom** o manualment, tant a la
   biblioteca com a la llista de desitjos. El camp de codi accepta EAN/UPC o serials com
   `SLES-53044` (`SLES53044`, `SLES-53044/P`…); la previsualització mostra el codi de
@@ -359,22 +360,28 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 - Llicència de les dades: no explícita; `robots.txt` permet `/` amb `use=reference`.
   Per a ús personal és raonable; abans de redistribuir o comercialitzar caldria confirmar-ho
   amb LaunchBox.
+- **Plataformes unificades**: LaunchBox (`Sony Playstation 5`, `Microsoft Xbox One`…),
+  IGDB (`PC (Microsoft Windows)`…), Title Screen (`ps2`…) i l'entrada manual es
+  normalitzen a una llista canònica (`PlayStation 5`, `Xbox One`, `PC`, `PlayStation 2`…)
+  definida a `packages/providers/src/platforms.ts` i compartida amb la web. Els valors
+  antics de `products`, `title_codes`, `library_items` i `wishlist_items` es reescriuen
+  automàticament en arrencar l'API.
 
 ## Proves i verificació
 
-- `packages/providers`: 28 tests (normalització GTIN, dígit de control, inferència de
-  plataforma, neteja de títols, codis de títol/Title Screen, UPCitemdb, Barcode Report,
-  Vault, EAN-Search, Barcode Lookup i IGDB amb `fetch` mockejat).
+- `packages/providers`: 30 tests (normalització GTIN, dígit de control, inferència i
+  unificació de plataformes, neteja de títols, codis de títol/Title Screen, UPCitemdb,
+  Barcode Report, Vault, EAN-Search, Barcode Lookup i IGDB amb `fetch` mockejat).
 - `packages/launchbox`: 4 tests (importació XML→SQLite, noms alternatius, preferència de
   plataforma, Stripping d'edició, cerca parcial per prefix/subcadena, tria de portada per
   regió i DB absent).
-- `apps/api`: 27 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
+- `apps/api`: 28 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
   token, multi-usuari, cache-first, cache negativa, alta manual, prioritat LaunchBox →
   IGDB, fallback IGDB, IGDB caigut, cerca IGDB, cerca per nom amb prioritat/fallback,
   alta per metadata a biblioteca i desitjos, edició de títol amb recerca de metadata
   LaunchBox/IGDB/Cap, lookup/cache/cerca/alta de codis de títol (SLES-53044) i alta
-  manual de serials, desitjos agrupats/moguts/duplicats/convertits, compartició pública
-  i privadesa).
+  manual de serials, normalització de plataformes i migració de valors antics,
+  desitjos agrupats/moguts/duplicats/convertits, compartició pública i privadesa).
 - Verificat manualment: `pnpm launchbox:sync` (194.147 jocs / 72.542 àlies / 376.591
   portades), consultes reals de LaunchBox per als 5 codis seed, portades 200 al CDN,
   lookup de `5030917245886` amb enriquiment LaunchBox, i flux real de desitjos +

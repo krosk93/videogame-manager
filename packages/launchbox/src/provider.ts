@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import Database from "better-sqlite3";
 import {
+  canonicalizePlatform,
   cleanGameTitleForSearch,
   type GameMetadata,
   type GameMetadataProvider,
@@ -78,6 +79,8 @@ export function createLaunchBoxProvider(options: LaunchBoxProviderOptions): Game
           .filter(Boolean)
       : [];
 
+    const platform = canonicalizePlatform(row.platform);
+
     return {
       source: "launchbox",
       externalId: String(row.id),
@@ -88,7 +91,7 @@ export function createLaunchBoxProvider(options: LaunchBoxProviderOptions): Game
       developer: row.developer?.trim() || null,
       publisher: row.publisher?.trim() || null,
       genres,
-      platforms: row.platform ? [row.platform] : [],
+      platforms: platform ? [platform] : [],
       esrb: row.esrb?.trim() || null,
     };
   }

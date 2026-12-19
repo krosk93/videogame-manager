@@ -1,4 +1,5 @@
 import { inferPlatformFromTitle, type NormalizedCode } from "./normalize";
+import { canonicalizePlatform } from "./platforms";
 import { ProviderUnavailableError, type BarcodeProvider, type ProviderResult } from "./types";
 
 export interface VaultOptions {
@@ -92,7 +93,7 @@ export function createVaultProvider(options: VaultOptions = {}): BarcodeProvider
       return {
         title: name,
         gameName: name,
-        platform,
+        platform: canonicalizePlatform(platform) ?? undefined,
         region: payload.region?.trim() || undefined,
         source: "vault",
         confidence: 80,

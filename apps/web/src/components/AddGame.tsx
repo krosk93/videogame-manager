@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
+import { canonicalizePlatform } from "@vgm/providers";
 import {
   api,
   ApiError,
@@ -297,17 +298,20 @@ export function AddGame({ mode = "library", onAdded }: Props) {
 
   function selectCandidate(candidate: GameMetadataCandidate) {
     setSelected(candidate);
-    setSelectedPlatform(candidate.platforms[0] ?? PLATFORMS[0] ?? "Unknown");
+    setSelectedPlatform(
+      canonicalizePlatform(candidate.platforms[0]) ?? PLATFORMS[0] ?? "Other",
+    );
     setPreviewFields(EMPTY_PREVIEW);
     setError(null);
   }
 
   function optionsForCandidate(candidate: GameMetadataCandidate): string[] {
-    const base = candidate.platforms.length > 0 ? candidate.platforms : PLATFORMS;
-    if (selectedPlatform && !base.includes(selectedPlatform)) {
-      return [selectedPlatform, ...base];
+    const base = candidate.platforms.length > 0 ? [...candidate.platforms] : [...PLATFORMS];
+    const normalizedSelected = canonicalizePlatform(selectedPlatform) ?? selectedPlatform;
+    if (normalizedSelected && !base.includes(normalizedSelected)) {
+      return [normalizedSelected, ...base];
     }
-    return base.length > 0 ? base : [selectedPlatform || "Unknown"];
+    return base.length > 0 ? base : [normalizedSelected || "Other"];
   }
 
   async function addSelected() {
@@ -315,7 +319,8 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     setBusy(true);
     setError(null);
     try {
-      const platform = selectedPlatform || selected.platforms[0] || "Unknown";
+      const platform =
+        canonicalizePlatform(selectedPlatform || selected.platforms[0]) ?? "Other";
       if (isWishlist) {
         const res = await api.addWishlistByMetadata({
           candidate: selected,
@@ -420,7 +425,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
         const res = await api.addWishlistManual({
           title: manual.title.trim(),
           code: manual.code.trim() || undefined,
-          platform: manual.platform.trim() || undefined,
+          platform: canonicalizePlatform(manual.platform) ?? undefined,
           notes: manual.notes.trim() || undefined,
         });
         onAdded(res.item);
@@ -428,7 +433,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
         const res = await api.addManual({
           title: manual.title.trim(),
           code: manual.code.trim() || undefined,
-          platform: manual.platform.trim() || undefined,
+          platform: canonicalizePlatform(manual.platform) ?? undefined,
           ownership: manual.ownership,
           condition: manual.condition || undefined,
           notes: manual.notes.trim() || undefined,
@@ -910,9 +915,9 @@ export function AddGame({ mode = "library", onAdded }: Props) {
 
           <div className="badges result-meta">
             <span className="badge platform">
-              {preview.product?.platform ??
-                preview.titleCode?.platform ??
-                "Plataforma desconeguda"}
+              {canonicalizePlatform(
+                preview.product?.platform ?? preview.titleCode?.platform,
+              ) ?? "Plataforma desconeguda"}
             </span>
             {preview.product?.region ?? preview.titleCode?.region ? (
               <span className="badge subtle">

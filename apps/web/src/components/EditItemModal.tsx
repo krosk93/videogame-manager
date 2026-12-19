@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { canonicalizePlatform } from "@vgm/providers";
 import {
   api,
   type ItemStatus,
@@ -28,7 +29,9 @@ const STATUS_OPTIONS: Array<{ value: ItemStatus; label: string }> = [
 export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
   const libraryItem = mode === "library" ? (item as LibraryItem) : null;
   const [title, setTitle] = useState(item.game.name);
-  const [platform, setPlatform] = useState(item.platform);
+  const [platform, setPlatform] = useState(
+    canonicalizePlatform(item.platform) ?? item.platform,
+  );
   const [ownership, setOwnership] = useState<Ownership>(libraryItem?.ownership ?? "physical");
   const [status, setStatus] = useState<ItemStatus>(libraryItem?.status ?? "owned");
   const [condition, setCondition] = useState(libraryItem?.condition ?? "");
@@ -55,7 +58,7 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
     setSaving(true);
     setError(null);
     try {
-      const finalPlatform = platform.trim() || "Unknown";
+      const finalPlatform = canonicalizePlatform(platform) ?? "Other";
       if (mode === "library") {
         const res = await api.updateItem(item.id, {
           title: trimmedTitle,

@@ -1,4 +1,5 @@
 import { inferPlatformFromTitle, type NormalizedCode } from "./normalize";
+import { canonicalizePlatform } from "./platforms";
 import { ProviderUnavailableError, type BarcodeProvider, type ProviderResult } from "./types";
 
 export interface BarcodeReportOptions {
@@ -86,9 +87,10 @@ export function createBarcodeReportProvider(options: BarcodeReportOptions = {}):
       }
 
       const title = product.title.trim();
-      const platform =
+      const platform = canonicalizePlatform(
         (typeof media.platform === "string" && media.platform.trim()) ||
-        inferPlatformFromTitle(title);
+          inferPlatformFromTitle(title),
+      ) ?? undefined;
       const gameName =
         typeof media.title === "string" && media.title.trim() ? media.title.trim() : undefined;
       const region =

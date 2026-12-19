@@ -2,16 +2,19 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import {
   games,
+  libraryItems,
   lookupCache,
   products,
   titleCodeMisses,
   titleCodes,
+  wishlistItems,
   type Db,
   type GameRow,
   type ProductRow,
   type TitleCodeRow,
 } from "@vgm/db";
 import {
+  canonicalizePlatform,
   cleanGameTitleForSearch,
   formatTitleCode,
   InvalidTitleCodeError,
@@ -181,13 +184,14 @@ export function createCatalogService(options: CatalogServiceOptions) {
 
     const attemptIso = new Date(nowMs).toISOString();
     let match: GameMetadata | null = null;
+    const platformHint = canonicalizePlatform(context.platform);
 
     try {
       const query = cleanGameTitleForSearch(game.name);
       for (const provider of metadataProviders) {
         try {
           const results = await provider.searchGames(query, {
-            platform: context.platform ?? null,
+            platform: platformHint,
             limit: 1,
           });
           if (results[0]) {
@@ -270,7 +274,7 @@ export function createCatalogService(options: CatalogServiceOptions) {
       code: normalized.code,
       codeFormat: normalized.format,
       title: result.title,
-      platform: result.platform ?? null,
+      platform: canonicalizePlatform(result.platform) ?? null,
       region: result.region ?? null,
       edition: result.edition ?? null,
       gameId: game.id,
@@ -464,9 +468,8 @@ export function createCatalogService(options: CatalogServiceOptions) {
         return { normalizedCode, cached: false, titleCode: null, game: null };
       }
 
-      const game = await enrichGame(findOrCreateGame(result.title), {
-        platform: result.platform ?? null,
-      });
+      const platform = canonicalizePlatform(result.platform) ?? null;
+      const game = await enrichGame(findOrCreateGame(result.title), { platform });
       const displayCode = result.displayCode?.trim() || formatTitleCode(normalizedCode);
       const raw = result.raw === undefined ? null : JSON.stringify(result.raw);
       db.insert(titleCodes)
@@ -475,7 +478,7 @@ export function createCatalogService(options: CatalogServiceOptions) {
           code: normalizedCode,
           displayCode,
           gameId: game.id,
-          platform: result.platform ?? null,
+          platform,
           region: result.region ?? null,
           releaseYear: result.releaseYear ?? null,
           source: result.source,
@@ -487,7 +490,7 @@ export function createCatalogService(options: CatalogServiceOptions) {
           set: {
             displayCode,
             gameId: game.id,
-            platform: result.platform ?? null,
+            platform,
             region: result.region ?? null,
             releaseYear: result.releaseYear ?? null,
             source: result.source,
@@ -535,7 +538,8 @@ export function createCatalogService(options: CatalogServiceOptions) {
         .where(eq(titleCodes.code, normalizedTitleCode))
         .get();
       const displayCode = formatTitleCode(normalizedTitleCode);
-      const platform = input.platform?.trim() || existingCode?.platform || null;
+      const platform =
+        canonicalizePlatform(input.platform) ?? existingCode?.platform ?? null;
       const region = input.region?.trim() || existingCode?.region || null;
       const raw = JSON.stringify({ manual: true });
       db.insert(titleCodes)
@@ -567,7 +571,7 @@ export function createCatalogService(options: CatalogServiceOptions) {
         db.select().from(titleCodes).where(eq(titleCodes.code, normalizedTitleCode)).get() ?? null;
     } else if (normalized) {
       const existing = db.select().from(products).where(eq(products.gtin, normalized.gtin)).get();
-      const platform = input.platform?.trim() || existing?.platform || null;
+      const platform = canonicalizePlatform(input.platform) ?? existing?.platform ?? null;
       const region = input.region?.trim() || existing?.region || null;
       const edition = input.edition?.trim() || existing?.edition || null;
 
@@ -741,6 +745,7 @@ export function createCatalogService(options: CatalogServiceOptions) {
   ): Promise<GameRow | null> {
     const current = db.select().from(games).where(eq(games.id, gameId)).get();
     if (!current) return null;
+    const platformHint = canonicalizePlatform(context.platform);
 
     const nowIso = now().toISOString();
     db.update(games)
@@ -777,7 +782,7 @@ export function createCatalogService(options: CatalogServiceOptions) {
       updatedAt: nowIso,
     };
 
-    return enrichGame(reset, context);
+    return enrichGame(reset, { platform: platformHint });
   }
 
   return {
@@ -787,6 +792,56 @@ export function createCatalogService(options: CatalogServiceOptions) {
     upsertMetadataCandidate,
     retryEnrichment,
   };
+}
+
+/**
+ * Rewrites legacy platform labels already stored in SQLite (e.g. LaunchBox's
+ * "Sony Playstation 5") to the app's canonical names. Safe to run on startup.
+ */
+export function normalizeStoredPlatforms(db: Db): number {
+  let changed = 0;
+
+  for (const row of db
+    .select({ id: products.id, platform: products.platform })
+    .from(products)
+    .all()) {
+    const platform = canonicalizePlatform(row.platform);
+    if (platform === row.platform) continue;
+    db.update(products).set({ platform }).where(eq(products.id, row.id)).run();
+    changed += 1;
+  }
+
+  for (const row of db
+    .select({ code: titleCodes.code, platform: titleCodes.platform })
+    .from(titleCodes)
+    .all()) {
+    const platform = canonicalizePlatform(row.platform);
+    if (platform === row.platform) continue;
+    db.update(titleCodes).set({ platform }).where(eq(titleCodes.code, row.code)).run();
+    changed += 1;
+  }
+
+  for (const row of db
+    .select({ id: libraryItems.id, platform: libraryItems.platform })
+    .from(libraryItems)
+    .all()) {
+    const platform = canonicalizePlatform(row.platform) ?? "Other";
+    if (platform === row.platform) continue;
+    db.update(libraryItems).set({ platform }).where(eq(libraryItems.id, row.id)).run();
+    changed += 1;
+  }
+
+  for (const row of db
+    .select({ id: wishlistItems.id, platform: wishlistItems.platform })
+    .from(wishlistItems)
+    .all()) {
+    const platform = canonicalizePlatform(row.platform) ?? "Other";
+    if (platform === row.platform) continue;
+    db.update(wishlistItems).set({ platform }).where(eq(wishlistItems.id, row.id)).run();
+    changed += 1;
+  }
+
+  return changed;
 }
 
 export type CatalogService = ReturnType<typeof createCatalogService>;

@@ -1,3 +1,4 @@
+import { canonicalizePlatform } from "./platforms";
 import { formatTitleCode, normalizeTitleCode } from "./titleCode";
 import { ProviderUnavailableError } from "./types";
 
@@ -105,7 +106,7 @@ const REGION_NAMES: Record<string, string> = {
 export function mapTitleScreenPlatform(id: string | undefined): string | undefined {
   if (!id) return undefined;
   const key = id.trim().toLowerCase();
-  return PLATFORM_NAMES[key] ?? id;
+  return canonicalizePlatform(PLATFORM_NAMES[key] ?? id) ?? undefined;
 }
 
 function mapRegion(code: string | undefined): string | undefined {

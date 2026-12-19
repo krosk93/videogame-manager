@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openDatabase, seedCatalog, type Db } from "@vgm/db";
+import { eq } from "drizzle-orm";
+import { libraryItems, openDatabase, seedCatalog, type Db } from "@vgm/db";
 import {
   ProviderUnavailableError,
   type BarcodeProvider,
@@ -13,6 +14,7 @@ import {
 } from "@vgm/providers";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app";
+import { normalizeStoredPlatforms } from "../src/catalog";
 
 class FakeProvider implements BarcodeProvider {
   name = "fake";
@@ -672,7 +674,7 @@ describe("API", () => {
               source: "launchbox",
               externalId: "420568",
               name: "Forspoken",
-              platforms: ["Sony Playstation 5"],
+              platforms: ["PlayStation 5"],
             },
           ],
         });
@@ -705,6 +707,90 @@ describe("API", () => {
             coverUrl: forspoke.coverUrl,
           },
         });
+      } finally {
+        await local.app.close();
+        local.sqlite.close();
+      }
+    });
+
+    it("canonicalizes platform aliases everywhere and migrates legacy stored values", async () => {
+      const launchbox = new FakeMetadataProvider("launchbox");
+      launchbox.results = [
+        {
+          source: "launchbox",
+          externalId: "420568",
+          name: "Forspoken",
+          summary: null,
+          coverUrl: null,
+          releaseDate: null,
+          developer: null,
+          publisher: null,
+          genres: [],
+          platforms: ["Sony Playstation 5"],
+        },
+      ];
+      const local = await createCtx({ metadata: launchbox });
+      try {
+        const { token } = await register(local.app);
+
+        const search = await local.app.inject({
+          method: "GET",
+          url: "/search?q=Forspoken&platform=Sony%20Playstation%205",
+          headers: auth(token),
+        });
+        expect(search.statusCode).toBe(200);
+        expect(launchbox.platformHints).toEqual(["PlayStation 5"]);
+        expect(search.json().results[0].platforms).toEqual(["PlayStation 5"]);
+
+        const added = await local.app.inject({
+          method: "POST",
+          url: "/library/items/manual",
+          headers: auth(token),
+          payload: { title: "Alias Game", platform: "Sony Playstation 5", ownership: "physical" },
+        });
+        expect(added.statusCode).toBe(201);
+        expect(added.json().item.platform).toBe("PlayStation 5");
+        const itemId = added.json().item.id as string;
+
+        const duplicateWish = await local.app.inject({
+          method: "POST",
+          url: "/wishlist/items/manual",
+          headers: auth(token),
+          payload: { title: "Alias Game", platform: "PS5" },
+        });
+        expect(duplicateWish.statusCode).toBe(409);
+        expect(duplicateWish.json().error).toBe("ALREADY_OWNED");
+
+        const wish = await local.app.inject({
+          method: "POST",
+          url: "/wishlist/items/manual",
+          headers: auth(token),
+          payload: { title: "Other Game", platform: "Microsoft Xbox Series X/S" },
+        });
+        expect(wish.statusCode).toBe(201);
+        expect(wish.json().item.platform).toBe("Xbox Series X|S");
+
+        const filtered = await local.app.inject({
+          method: "GET",
+          url: "/wishlist?platform=Xbox%20Series%20XS",
+          headers: auth(token),
+        });
+        expect(filtered.statusCode).toBe(200);
+        expect(filtered.json().items).toHaveLength(1);
+
+        // Legacy rows written before canonicalization are rewritten on startup.
+        local.db
+          .update(libraryItems)
+          .set({ platform: "Sony Playstation 3" })
+          .where(eq(libraryItems.id, itemId))
+          .run();
+        expect(normalizeStoredPlatforms(local.db)).toBeGreaterThanOrEqual(1);
+        const library = await local.app.inject({
+          method: "GET",
+          url: "/library",
+          headers: auth(token),
+        });
+        expect(library.json().items[0].platform).toBe("PlayStation 3");
       } finally {
         await local.app.close();
         local.sqlite.close();
