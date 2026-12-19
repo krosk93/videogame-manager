@@ -70,3 +70,65 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  notify:
+    name: Notify deploy webhook
+    needs: build-and-push
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call deploy webhook (skipped when DEPLOY_WEBHOOK_URL is not set)
+        env:
+          WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          WEBHOOK_TOKEN: ${{ secrets.DEPLOY_WEBHOOK_TOKEN }}
+          WEBHOOK_SECRET: ${{ secrets.DEPLOY_WEBHOOK_SECRET }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DELIVERY: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WEBHOOK_URL:-}" ]; then
+            echo "DEPLOY_WEBHOOK_URL not configured; skipping deploy notification."
+            exit 0
+          fi
+
+          SHORT_SHA="$(printf '%s' "$SHA" | cut -c1-7)"
+          payload="$(jq -nc \
+            --arg event "images_published" \
+            --arg repository "$REPO" \
+            --arg sha "$SHA" \
+            --arg short_sha "$SHORT_SHA" \
+            --arg ref "$REF" \
+            --arg run_url "$RUN_URL" \
+            --arg owner "$OWNER" \
+            --arg api_image "ghcr.io/${OWNER}/videogame-manager-api:latest" \
+            --arg web_image "ghcr.io/${OWNER}/videogame-manager-web:latest" \
+            --arg api_sha_image "ghcr.io/${OWNER}/videogame-manager-api:sha-${SHORT_SHA}" \
+            --arg web_sha_image "ghcr.io/${OWNER}/videogame-manager-web:sha-${SHORT_SHA}" \
+            '{event: $event, repository: $repository, sha: $sha, short_sha: $short_sha, ref: $ref, run_url: $run_url, tag: "latest", images: [{name: "api", image: $api_image, sha_image: $api_sha_image}, {name: "web", image: $web_image, sha_image: $web_sha_image}]}')"
+
+          args=(
+            --silent --show-error --fail-with-body
+            --retry 3 --retry-delay 5 --max-time 20
+            -X POST "$WEBHOOK_URL"
+            -H "Content-Type: application/json"
+            -H "User-Agent: GitHub-Hookshot/videogame-manager"
+            -H "X-GitHub-Event: images_published"
+            -H "X-GitHub-Delivery: ${DELIVERY}"
+            --data "$payload"
+          )
+          if [ -n "${WEBHOOK_TOKEN:-}" ]; then
+            args+=(-H "Authorization: Bearer ${WEBHOOK_TOKEN}")
+          fi
+          if [ -n "${WEBHOOK_SECRET:-}" ]; then
+            signature="sha256=$(printf '%s' "$payload" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -hex | sed 's/^.* //')"
+            args+=(-H "X-Hub-Signature-256: ${signature}")
+          fi
+
+          echo "Notifying deploy webhook for ${SHORT_SHA}..."
+          curl "${args[@]}"
+          echo
+          echo "Deploy webhook notified."

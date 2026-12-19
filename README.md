@@ -451,6 +451,84 @@ bundle. Per defecte és **`/api`**, o sigui que les peticions són `/api/auth/lo
 4. `docker/build-push-action`: build i push (push desactivat en PRs), cache GHA per
    servei
 
+### Notificació post-publicació (webhook)
+
+**Opció A — recomanada: job `notify` del mateix workflow.** Quan la matriu
+`build-and-push` (API + web) acaba correctament i no és una PR, el job `notify` fa un
+`POST` JSON a la URL indicada amb els tags publicats. Si la variable no existeix,
+s'omet sense fallar.
+
+Configura els secrets del repositori (Settings → Secrets and variables → Actions, o CLI):
+
+```bash
+gh secret set DEPLOY_WEBHOOK_URL --repo krosk93/videogame-manager --body 'https://deploy.example.com/hooks/images'
+# Opcionals:
+gh secret set DEPLOY_WEBHOOK_TOKEN --repo krosk93/videogame-manager --body '<token>'
+gh secret set DEPLOY_WEBHOOK_SECRET --repo krosk93/videogame-manager --body '<hmac-secret>'
+```
+
+Payload:
+```json
+{
+  "event": "images_published",
+  "repository": "krosk93/videogame-manager",
+  "sha": "<full-sha>",
+  "short_sha": "<7-chars>",
+  "ref": "main",
+  "run_url": "https://github.com/krosk93/videogame-manager/actions/runs/<id>",
+  "tag": "latest",
+  "images": [
+    { "name": "api", "image": "ghcr.io/krosk93/videogame-manager-api:latest", "sha_image": "ghcr.io/krosk93/videogame-manager-api:sha-<7-chars>" },
+    { "name": "web", "image": "ghcr.io/krosk93/videogame-manager-web:latest", "sha_image": "ghcr.io/krosk93/videogame-manager-web:sha-<7-chars>" }
+  ]
+}
+```
+
+Capçaleres: `Content-Type: application/json`, `X-GitHub-Event: images_published`,
+`X-GitHub-Delivery: <run_id>-<attempt>`, i opcionalment `Authorization: Bearer <token>`
+(si `DEPLOY_WEBHOOK_TOKEN`) i `X-Hub-Signature-256: sha256=<hmac>` (si
+`DEPLOY_WEBHOOK_SECRET`). El job reintenta 3 cops amb `curl --fail-with-body`; el receptor
+ha de respondre `2xx` ràpidament i fer la desplegada en segon pla. Fes-lo idempotent per
+`X-GitHub-Delivery`/`sha`.
+
+**Opció B — webhook natiu del repositori (Workflow runs).** Settings → Webhooks → Add
+webhook:
+- Payload URL: `https://deploy.example.com/hooks/github`
+- Content type: `application/json`
+- Secret: un secret HMAC
+- Events: *Let me select individual events* → **Workflow runs** (`workflow_run`)
+
+O via API:
+```bash
+cat > /tmp/hook.json <<'JSON'
+{
+  "name": "deploy",
+  "active": true,
+  "events": ["workflow_run"],
+  "config": {
+    "url": "https://deploy.example.com/hooks/github",
+    "content_type": "json",
+    "secret": "el-teu-secret"
+  }
+}
+JSON
+gh api repos/krosk93/videogame-manager/hooks --input /tmp/hook.json
+```
+
+El payload és el de `workflow_run` (arriba per `requested`, `in_progress` i `completed`):
+cal filtrar `action === "completed"`, `workflow_run.conclusion === "success"`,
+`workflow_run.name === "Build and publish Docker images"`, `workflow_run.event !== "pull_request"`
+i comprovar `X-Hub-Signature-256` sobre el cos cru abans d'actuar. Exemple de verificació
+(Python):
+```python
+import hashlib, hmac
+expected = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+assert hmac.compare_digest(expected, headers.get("X-Hub-Signature-256", ""))
+```
+GHCR no envia un webhook de repositori directe per “paquet publicat”; el senyal fiable és
+`workflow_run` (opció B) o el job `notify` (opció A), que només s'executa si totes dues
+imatges s'han construït i pujat correctament.
+
 ## Limitacions conegudes i següents passos
 
 - **Comptes digitals**: encara no hi ha OAuth ni sincronització. Ordre recomanat:
