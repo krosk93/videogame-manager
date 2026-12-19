@@ -1,5 +1,33 @@
 import type { CSSProperties } from "react";
 
+export interface MetadataSourceInfo {
+  label: string;
+  className: string;
+  title: string;
+}
+
+export function metadataSourceInfo(source: string | null | undefined): MetadataSourceInfo {
+  if (source === "launchbox") {
+    return {
+      label: "LaunchBox",
+      className: "metadata-launchbox",
+      title: "Metadades trobades a la base de dades de LaunchBox",
+    };
+  }
+  if (source === "igdb") {
+    return {
+      label: "IGDB",
+      className: "metadata-igdb",
+      title: "Metadades trobades a la base de dades d'IGDB",
+    };
+  }
+  return {
+    label: "Cap",
+    className: "metadata-none",
+    title: "No s'ha trobat a LaunchBox ni a IGDB",
+  };
+}
+
 export function initials(name: string): string {
   const words = name
     .replace(/[^\p{L}\p{N}\s]/gu, " ")

@@ -1,0 +1,254 @@
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  api,
+  type ItemStatus,
+  type LibraryItem,
+  type Ownership,
+  type WishlistItem,
+} from "../api";
+import { CONDITIONS, PLATFORMS } from "../constants";
+import { metadataSourceInfo } from "../format";
+
+type EditMode = "library" | "wishlist";
+
+interface Props {
+  mode: EditMode;
+  item: LibraryItem | WishlistItem;
+  onClose: () => void;
+  onSaved: (item: LibraryItem | WishlistItem) => void;
+}
+
+const STATUS_OPTIONS: Array<{ value: ItemStatus; label: string }> = [
+  { value: "owned", label: "A la biblioteca" },
+  { value: "playing", label: "Jugant" },
+  { value: "completed", label: "Completat" },
+  { value: "wishlist", label: "Pendent" },
+];
+
+export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
+  const libraryItem = mode === "library" ? (item as LibraryItem) : null;
+  const [title, setTitle] = useState(item.game.name);
+  const [platform, setPlatform] = useState(item.platform);
+  const [ownership, setOwnership] = useState<Ownership>(libraryItem?.ownership ?? "physical");
+  const [status, setStatus] = useState<ItemStatus>(libraryItem?.status ?? "owned");
+  const [condition, setCondition] = useState(libraryItem?.condition ?? "");
+  const [notes, setNotes] = useState(item.notes ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !saving) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, saving]);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      setError("El títol no pot ser buit.");
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    try {
+      const finalPlatform = platform.trim() || "Unknown";
+      if (mode === "library") {
+        const res = await api.updateItem(item.id, {
+          title: trimmedTitle,
+          platform: finalPlatform,
+          ownership,
+          status,
+          condition: condition || null,
+          notes: notes.trim() || null,
+        });
+        onSaved(res.item);
+      } else {
+        const res = await api.updateWishlistItem(item.id, {
+          title: trimmedTitle,
+          platform: finalPlatform,
+          notes: notes.trim() || null,
+        });
+        onSaved(res.item);
+      }
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No s'ha pogut desar el joc");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const meta = metadataSourceInfo(item.game.metadataSource);
+  const conditionOptions =
+    condition && !CONDITIONS.includes(condition) ? [condition, ...CONDITIONS] : CONDITIONS;
+
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !saving) onClose();
+      }}
+    >
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="edit-game-title">
+        <div className="modal-head">
+          <div>
+            <p className="eyebrow">Editar</p>
+            <h2 id="edit-game-title">Editar joc</h2>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onClose}
+            disabled={saving}
+            aria-label="Tancar"
+            title="Tancar"
+          >
+            ✕
+          </button>
+        </div>
+
+        <form className="form" onSubmit={handleSubmit}>
+          <div className="form-grid">
+            <div className="field span-2">
+              <label className="label" htmlFor="edit-title">
+                Títol *
+              </label>
+              <input
+                id="edit-title"
+                className="input"
+                type="text"
+                required
+                autoFocus
+                maxLength={200}
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                disabled={saving}
+              />
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="edit-platform">
+                Plataforma
+              </label>
+              <input
+                id="edit-platform"
+                className="input"
+                type="text"
+                list="edit-platform-options"
+                value={platform}
+                onChange={(event) => setPlatform(event.target.value)}
+                disabled={saving}
+              />
+              <datalist id="edit-platform-options">
+                {PLATFORMS.map((option) => (
+                  <option key={option} value={option} />
+                ))}
+              </datalist>
+            </div>
+
+            {mode === "library" ? (
+              <>
+                <div className="field">
+                  <label className="label" htmlFor="edit-ownership">
+                    Format
+                  </label>
+                  <select
+                    id="edit-ownership"
+                    className="input"
+                    value={ownership}
+                    onChange={(event) => setOwnership(event.target.value as Ownership)}
+                    disabled={saving}
+                  >
+                    <option value="physical">Físic</option>
+                    <option value="digital">Digital</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="label" htmlFor="edit-status">
+                    Estat
+                  </label>
+                  <select
+                    id="edit-status"
+                    className="input"
+                    value={status}
+                    onChange={(event) => setStatus(event.target.value as ItemStatus)}
+                    disabled={saving}
+                  >
+                    {STATUS_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="label" htmlFor="edit-condition">
+                    Condició
+                  </label>
+                  <select
+                    id="edit-condition"
+                    className="input"
+                    value={condition}
+                    onChange={(event) => setCondition(event.target.value)}
+                    disabled={saving}
+                  >
+                    <option value="">No especificada</option>
+                    {conditionOptions.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            ) : null}
+
+            <div className="field span-2">
+              <label className="label" htmlFor="edit-notes">
+                Notes
+              </label>
+              <input
+                id="edit-notes"
+                className="input"
+                type="text"
+                placeholder="Opcional"
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                disabled={saving}
+              />
+            </div>
+          </div>
+
+          <div className="modal-meta">
+            <span className={`badge ${meta.className}`} title={meta.title}>
+              {meta.label}
+            </span>
+            <span>
+              En desar es tornarà a cercar el títol a <strong>LaunchBox</strong> i, si no hi
+              és, a <strong>IGDB</strong>.
+            </span>
+          </div>
+
+          {error ? (
+            <div className="error-banner" role="alert">
+              {error}
+            </div>
+          ) : null}
+
+          <div className="modal-actions">
+            <button type="button" className="btn ghost" onClick={onClose} disabled={saving}>
+              Cancel·lar
+            </button>
+            <button type="submit" className="btn primary" disabled={saving}>
+              {saving ? "Desant i cercant…" : "Desa i torna a cercar"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

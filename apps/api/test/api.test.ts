@@ -775,6 +775,103 @@ describe("API", () => {
       }
     });
 
+    it("retries metadata search on edit, switching sources or reporting none", async () => {
+      const launchbox = new FakeMetadataProvider("launchbox");
+      const igdb = new FakeMetadataProvider("igdb");
+      const launchboxMatch: GameMetadata = {
+        source: "launchbox",
+        externalId: "420568",
+        name: "Forspoken",
+        summary: "LaunchBox summary",
+        coverUrl: "https://images.launchbox-app.com/forspoken.jpg",
+        releaseDate: "2023-01-24",
+        developer: "Luminous Productions",
+        publisher: "Square Enix",
+        genres: ["Role-Playing"],
+        platforms: ["Sony Playstation 5"],
+      };
+      const igdbMatch: GameMetadata = {
+        source: "igdb",
+        externalId: "999",
+        name: "Forspoken Remake",
+        summary: "IGDB summary",
+        coverUrl: "https://images.igdb.com/igdb/image/upload/t_cover_big/remake.jpg",
+        releaseDate: "2026-01-01",
+        developer: "New Dev",
+        publisher: "New Pub",
+        genres: ["Action"],
+        platforms: ["PC"],
+      };
+      launchbox.results = [launchboxMatch];
+      igdb.results = [];
+      const local = await createCtx({ metadataProviders: [launchbox, igdb] });
+      try {
+        const { token } = await register(local.app);
+        const added = await local.app.inject({
+          method: "POST",
+          url: "/library/items/manual",
+          headers: auth(token),
+          payload: { title: "Forspoken", platform: "PlayStation 5", ownership: "physical" },
+        });
+        expect(added.statusCode).toBe(201);
+        const item = added.json().item;
+        expect(item.game).toMatchObject({
+          name: "Forspoken",
+          metadataSource: "launchbox",
+          launchboxId: 420568,
+          coverUrl: launchboxMatch.coverUrl,
+        });
+
+        // Edit title + platform: LaunchBox misses, IGDB is retried and matched.
+        launchbox.results = [];
+        igdb.results = [igdbMatch];
+        const edited = await local.app.inject({
+          method: "PATCH",
+          url: `/library/items/${item.id}`,
+          headers: auth(token),
+          payload: { title: "Forspoken Remake", platform: "PC" },
+        });
+        expect(edited.statusCode).toBe(200);
+        expect(edited.json().item).toMatchObject({
+          platform: "PC",
+          game: {
+            name: "Forspoken Remake",
+            metadataSource: "igdb",
+            igdbId: 999,
+            launchboxId: null,
+            coverUrl: igdbMatch.coverUrl,
+            genres: ["Action"],
+          },
+        });
+        expect(launchbox.calls.at(-1)).toBe("Forspoken Remake");
+        expect(launchbox.platformHints.at(-1)).toBe("PC");
+        expect(igdb.calls.at(-1)).toBe("Forspoken Remake");
+        expect(igdb.platformHints.at(-1)).toBe("PC");
+
+        // Edit again with no match in either database: metadata is cleared and source is none.
+        launchbox.results = [];
+        igdb.results = [];
+        const cleared = await local.app.inject({
+          method: "PATCH",
+          url: `/library/items/${item.id}`,
+          headers: auth(token),
+          payload: { title: "Unknown Game" },
+        });
+        expect(cleared.statusCode).toBe(200);
+        expect(cleared.json().item.game).toMatchObject({
+          name: "Unknown Game",
+          metadataSource: null,
+          igdbId: null,
+          launchboxId: null,
+          coverUrl: null,
+          genres: [],
+        });
+      } finally {
+        await local.app.close();
+        local.sqlite.close();
+      }
+    });
+
     it("returns empty search results and validates inputs", async () => {
       const { app } = ctx;
       const { token } = await register(app);
@@ -1085,6 +1182,18 @@ describe("API", () => {
       expect(added.statusCode).toBe(201);
       const id = added.json().item.id;
 
+      const renamed = await app.inject({
+        method: "PATCH",
+        url: `/wishlist/items/${id}`,
+        headers: auth(token),
+        payload: { title: "Wish Game Deluxe" },
+      });
+      expect(renamed.statusCode).toBe(200);
+      expect(renamed.json().item).toMatchObject({
+        platform: "Nintendo Switch",
+        game: { name: "Wish Game Deluxe", metadataSource: null },
+      });
+
       const noChanges = await app.inject({
         method: "PATCH",
         url: `/wishlist/items/${id}`,
@@ -1092,6 +1201,14 @@ describe("API", () => {
         payload: {},
       });
       expect(noChanges.statusCode).toBe(400);
+
+      const blankTitle = await app.inject({
+        method: "PATCH",
+        url: `/wishlist/items/${id}`,
+        headers: auth(token),
+        payload: { title: "   " },
+      });
+      expect(blankTitle.statusCode).toBe(400);
 
       const del = await app.inject({
         method: "DELETE",

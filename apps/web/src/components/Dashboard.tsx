@@ -90,6 +90,18 @@ export function Dashboard({ user, onLoggedOut }: Props) {
     setItems((previous) => previous.filter((item) => item.id !== id));
   }
 
+  function handleLibraryUpdated(item: LibraryItem) {
+    setItems((previous) => previous.map((existing) => (existing.id === item.id ? item : existing)));
+    setLibraryError(null);
+  }
+
+  function handleWishlistUpdated(item: WishlistItem) {
+    setWishlist((previous) =>
+      previous.map((existing) => (existing.id === item.id ? item : existing)),
+    );
+    setWishlistError(null);
+  }
+
   async function handleDeleteWishlist(id: string) {
     await api.deleteWishlistItem(id);
     setWishlist((previous) => previous.filter((item) => item.id !== id));
@@ -172,6 +184,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
             loading={libraryLoading}
             error={libraryError}
             onDelete={handleDeleteLibrary}
+            onUpdated={handleLibraryUpdated}
           />
         </main>
       ) : view === "wishlist" ? (
@@ -184,6 +197,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
             onDelete={handleDeleteWishlist}
             onAcquire={handleAcquireWishlist}
             onMove={handleMoveWishlist}
+            onUpdated={handleWishlistUpdated}
           />
         </main>
       ) : (

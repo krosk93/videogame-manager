@@ -793,19 +793,22 @@ export function buildApp(options: BuildAppOptions) {
     "/library/items/:id",
     { preHandler: requireUser },
     async (request, reply) => {
-      const existing = db
-        .select()
-        .from(libraryItems)
-        .where(
-          and(eq(libraryItems.id, request.params.id), eq(libraryItems.userId, request.user!.id)),
-        )
-        .get();
-      if (!existing) {
+      const existingRow = loadLibraryItem(request.user!.id, request.params.id);
+      if (!existingRow) {
         return reply.code(404).send({ error: "NOT_FOUND", message: "Element no trobat" });
       }
+      const existing = existingRow.item;
 
       const body = request.body ?? {};
       const patch: Partial<typeof libraryItems.$inferInsert> = {};
+
+      let title: string | null = null;
+      if ("title" in body) {
+        title = asText(body.title, 200);
+        if (!title) {
+          return reply.code(400).send({ error: "INVALID_TITLE", message: "El títol no pot ser buit" });
+        }
+      }
 
       if ("ownership" in body) {
         const ownership = parseOwnership(body.ownership, null);
@@ -852,12 +855,28 @@ export function buildApp(options: BuildAppOptions) {
         }
       }
 
-      if (Object.keys(patch).length === 0) {
+      const hasTitle = "title" in body;
+      if (!hasTitle && Object.keys(patch).length === 0) {
         return reply.code(400).send({ error: "NO_CHANGES", message: "No hi ha canvis per aplicar" });
       }
 
-      patch.updatedAt = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      if (title !== null && title !== existingRow.game.name) {
+        db.update(games)
+          .set({ name: title, updatedAt: nowIso })
+          .where(eq(games.id, existingRow.game.id))
+          .run();
+      }
+
+      patch.updatedAt = nowIso;
       db.update(libraryItems).set(patch).where(eq(libraryItems.id, existing.id)).run();
+
+      // Editing title/platform retries metadata lookup (LaunchBox first, then IGDB).
+      if (hasTitle || "platform" in body) {
+        await catalog.retryEnrichment(existingRow.game.id, {
+          platform: patch.platform ?? existing.platform,
+        });
+      }
 
       const updated = loadLibraryItem(request.user!.id, existing.id);
       return { item: updated ? itemDto(updated) : null };
@@ -1020,6 +1039,15 @@ export function buildApp(options: BuildAppOptions) {
 
       const body = request.body ?? {};
       const patch: Partial<typeof wishlistItems.$inferInsert> = {};
+
+      let title: string | null = null;
+      if ("title" in body) {
+        title = asText(body.title, 200);
+        if (!title) {
+          return reply.code(400).send({ error: "INVALID_TITLE", message: "El títol no pot ser buit" });
+        }
+      }
+
       if ("platform" in body) {
         const platform = asText(body.platform, 80);
         if (!platform) {
@@ -1034,12 +1062,28 @@ export function buildApp(options: BuildAppOptions) {
           return reply.code(400).send({ error: "INVALID_NOTES", message: "Notes no vàlides" });
         }
       }
-      if (Object.keys(patch).length === 0) {
+
+      const hasTitle = "title" in body;
+      if (!hasTitle && Object.keys(patch).length === 0) {
         return reply.code(400).send({ error: "NO_CHANGES", message: "No hi ha canvis per aplicar" });
       }
 
-      patch.updatedAt = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      if (title !== null && title !== existing.game.name) {
+        db.update(games)
+          .set({ name: title, updatedAt: nowIso })
+          .where(eq(games.id, existing.game.id))
+          .run();
+      }
+
+      patch.updatedAt = nowIso;
       db.update(wishlistItems).set(patch).where(eq(wishlistItems.id, existing.item.id)).run();
+
+      if (hasTitle || "platform" in body) {
+        await catalog.retryEnrichment(existing.game.id, {
+          platform: patch.platform ?? existing.item.platform,
+        });
+      }
 
       const updated = loadWishlistItem(request.user!.id, existing.item.id);
       return { item: updated ? wishlistItemDto(updated) : null };

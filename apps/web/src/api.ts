@@ -315,6 +315,23 @@ export const api = {
     });
   },
 
+  updateItem(
+    id: string,
+    input: {
+      title?: string;
+      platform?: string;
+      ownership?: Ownership;
+      status?: ItemStatus;
+      condition?: string | null;
+      notes?: string | null;
+    },
+  ) {
+    return request<{ item: LibraryItem }>(`/library/items/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+  },
+
   deleteItem(id: string) {
     return request<{ ok: true }>(`/library/items/${encodeURIComponent(id)}`, {
       method: "DELETE",
@@ -355,7 +372,10 @@ export const api = {
     });
   },
 
-  updateWishlistItem(id: string, input: { platform?: string; notes?: string | null }) {
+  updateWishlistItem(
+    id: string,
+    input: { title?: string; platform?: string; notes?: string | null },
+  ) {
     return request<{ item: WishlistItem }>(`/wishlist/items/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(input),

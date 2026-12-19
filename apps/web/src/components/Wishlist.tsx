@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import type { WishlistItem } from "../api";
 import { PLATFORMS } from "../constants";
-import { coverStyle, initials } from "../format";
+import { coverStyle, initials, metadataSourceInfo } from "../format";
+import { EditItemModal } from "./EditItemModal";
 
 interface Props {
   items: WishlistItem[];
@@ -10,16 +11,26 @@ interface Props {
   onDelete: (id: string) => Promise<void>;
   onAcquire: (id: string) => Promise<void>;
   onMove: (id: string, platform: string) => Promise<void>;
+  onUpdated: (item: WishlistItem) => void;
 }
 
 function platformsFor(item: WishlistItem): string[] {
   return PLATFORMS.includes(item.platform) ? PLATFORMS : [item.platform, ...PLATFORMS];
 }
 
-export function Wishlist({ items, loading, error, onDelete, onAcquire, onMove }: Props) {
+export function Wishlist({
+  items,
+  loading,
+  error,
+  onDelete,
+  onAcquire,
+  onMove,
+  onUpdated,
+}: Props) {
   const [platformFilter, setPlatformFilter] = useState("all");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<WishlistItem | null>(null);
 
   const platformCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -158,6 +169,7 @@ export function Wishlist({ items, loading, error, onDelete, onAcquire, onMove }:
               <div className="items-grid">
                 {group.items.map((item) => {
                   const busy = busyId === item.id;
+                  const meta = metadataSourceInfo(item.game.metadataSource);
                   return (
                     <article key={item.id} className={`game-card wishlist-card ${busy ? "removing" : ""}`}>
                       <div className="cover" style={coverStyle(item.game.coverUrl, item.game.id)}>
@@ -172,16 +184,28 @@ export function Wishlist({ items, loading, error, onDelete, onAcquire, onMove }:
                           <h3 className="card-title" title={item.game.name}>
                             {item.game.name}
                           </h3>
-                          <button
-                            type="button"
-                            className="icon-btn danger"
-                            onClick={() => void handleDelete(item)}
-                            disabled={Boolean(busyId)}
-                            aria-label={`Treure ${item.game.name} dels desitjos`}
-                            title="Treure de la llista de desitjos"
-                          >
-                            {busy ? "…" : "✕"}
-                          </button>
+                          <div className="card-actions">
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              onClick={() => setEditing(item)}
+                              disabled={Boolean(busyId)}
+                              aria-label={`Editar ${item.game.name}`}
+                              title="Editar joc"
+                            >
+                              ✎
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn danger"
+                              onClick={() => void handleDelete(item)}
+                              disabled={Boolean(busyId)}
+                              aria-label={`Treure ${item.game.name} dels desitjos`}
+                              title="Treure de la llista de desitjos"
+                            >
+                              {busy ? "…" : "✕"}
+                            </button>
+                          </div>
                         </div>
                         {item.product && item.product.title !== item.game.name ? (
                           <p className="alt-title">{item.product.title}</p>
@@ -195,6 +219,9 @@ export function Wishlist({ items, loading, error, onDelete, onAcquire, onMove }:
                           {item.product?.edition ? (
                             <span className="badge subtle">{item.product.edition}</span>
                           ) : null}
+                          <span className={`badge ${meta.className}`} title={meta.title}>
+                            {meta.label}
+                          </span>
                           {item.game.genres.slice(0, 2).map((genre) => (
                             <span key={genre} className="badge subtle">
                               {genre}
@@ -253,6 +280,19 @@ export function Wishlist({ items, loading, error, onDelete, onAcquire, onMove }:
           ))}
         </div>
       )}
+
+      {editing ? (
+        <EditItemModal
+          key={editing.id}
+          mode="wishlist"
+          item={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(updated) => {
+            onUpdated(updated as WishlistItem);
+            setEditing(null);
+          }}
+        />
+      ) : null}
     </section>
   );
 }

@@ -156,12 +156,12 @@ no requereixen sessió.
 | POST | `/library/items/manual` | `{ title, code?, platform?, ownership?, condition?, notes? }` → alta o correcció manual |
 | POST | `/library/items/metadata` | `{ candidate, platform?, ownership?, condition?, notes? }` → afegeix un joc triat d'una cerca per nom (sense producte/GTIN) |
 | POST | `/wishlist/items/metadata` | `{ candidate, platform?, notes? }` → afegeix un joc triat d'una cerca per nom als desitjos |
-| PATCH | `/library/items/:id` | Actualitza `ownership`, `status`, `condition`, `notes`, `platform`, `acquiredAt` |
+| PATCH | `/library/items/:id` | Actualitza `title` (títol del joc), `ownership`, `status`, `condition`, `notes`, `platform`, `acquiredAt`. En editar `title` o `platform`, reinicia i repeteix la cerca de metadata (LaunchBox → IGDB) |
 | DELETE | `/library/items/:id` | Elimina un element de la biblioteca |
 | GET | `/wishlist` | Llista de desitjos + `groups` per plataforma (`?platform=` per filtrar) |
 | POST | `/wishlist/items` | `{ code, platform?, notes? }` → afegeix un joc als desitjos (409 si ja el tens o ja és a la llista) |
 | POST | `/wishlist/items/manual` | `{ title, code?, platform?, notes? }` → alta manual als desitjos |
-| PATCH | `/wishlist/items/:id` | Mou de plataforma (`platform`) o canvia `notes` |
+| PATCH | `/wishlist/items/:id` | Actualitza `title` (títol del joc), mou de plataforma (`platform`) o canvia `notes`; en editar `title`/`platform` repeteix la cerca de metadata |
 | DELETE | `/wishlist/items/:id` | Treu un element dels desitjos |
 | POST | `/wishlist/items/:id/acquire` | Passa el joc dels desitjos a la biblioteca (`ownership?`, `condition?`, `notes?`) |
 | GET | `/share` | Configuració de compartició `{ public, slug }` |
@@ -271,6 +271,13 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
   - Requereix HTTPS (o `localhost`) i permís de càmera; la CSP/Permissions-Policy ja
     permeten `camera=(self)`. Si tot falla, queda l'entrada manual.
 - Si el codi no es troba, formulari d'alta manual amb el codi precarregat.
+- **Editar joc**: botó ✎ a cada targeta de biblioteca i desitjos. Obre un diàleg per
+  editar títol, plataforma, format/estat/condició (biblioteca) i notes. En desar es
+  torna a cercar el títol a LaunchBox i, si no hi és, a IGDB; si no es troba a cap de les
+  dues, la metadata es buida i la font passa a **Cap**.
+- **Indicador de font de metadata**: cada targeta mostra una etiqueta **LaunchBox**,
+  **IGDB** o **Cap** segons d'on s'han obtingut les dades del joc (també a la pàgina
+  pública i al diàleg d'edició).
 - **Mòbil**:
   - Breakpoints a 1080/900/680/380 px: graella a una columna, barra superior amb
     pestanyes a la segona línia, targetes a amplada completa en pantalles molt petites.
@@ -319,11 +326,12 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 - `packages/launchbox`: 4 tests (importació XML→SQLite, noms alternatius, preferència de
   plataforma, Stripping d'edició, cerca parcial per prefix/subcadena, tria de portada per
   regió i DB absent).
-- `apps/api`: 24 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
+- `apps/api`: 25 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
   token, multi-usuari, cache-first, cache negativa, alta manual, prioritat LaunchBox →
   IGDB, fallback IGDB, IGDB caigut, cerca IGDB, cerca per nom amb prioritat/fallback,
-  alta per metadata a biblioteca i desitjos, desitjos agrupats/moguts/duplicats/
-  convertits, compartició pública i privadesa).
+  alta per metadata a biblioteca i desitjos, edició de títol amb recerca de metadata
+  LaunchBox/IGDB/Cap, desitjos agrupats/moguts/duplicats/convertits, compartició pública
+  i privadesa).
 - Verificat manualment: `pnpm launchbox:sync` (194.147 jocs / 72.542 àlies / 376.591
   portades), consultes reals de LaunchBox per als 5 codis seed, portades 200 al CDN,
   lookup de `5030917245886` amb enriquiment LaunchBox, i flux real de desitjos +
@@ -539,8 +547,8 @@ imatges s'han construït i pujat correctament.
 - **Proveïdors EAN**: per activar Barcode Report / Vault / EAN-Search / Barcode Lookup
   calen claus al `.env`. La cadena i la cache global ja estan preparades; els límits de
   cada pla són els del proveïdor.
-- **Correcció des de la web**: el `PATCH` existeix, però la UI encara no permet editar
-  un item; l'alta manual ja permet corregir un producte existent.
+- **Edició**: el títol editat és el del joc canònic (compartit entre usuaris i
+  productes); els camps d'ítem (format, condició, notes, plataforma) són per usuari.
 - **Producció**: TLS, cookies/headers de seguretat, rate limiting, còpia de seguretat del
   fitxer SQLite (Litestream o similar) i migració a Turso/Postgres si es necessiten
   diverses instàncies de l'API. En servir la web build estàtica cal fallback SPA cap a

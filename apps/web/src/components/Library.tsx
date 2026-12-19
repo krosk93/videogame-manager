@@ -1,18 +1,21 @@
 import { useMemo, useState } from "react";
 import type { LibraryItem } from "../api";
-import { coverStyle, initials } from "../format";
+import { coverStyle, initials, metadataSourceInfo } from "../format";
+import { EditItemModal } from "./EditItemModal";
 
 interface Props {
   items: LibraryItem[];
   loading: boolean;
   error?: string | null;
   onDelete: (id: string) => Promise<void>;
+  onUpdated: (item: LibraryItem) => void;
 }
 
-export function Library({ items, loading, error, onDelete }: Props) {
+export function Library({ items, loading, error, onDelete, onUpdated }: Props) {
   const [filter, setFilter] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<LibraryItem | null>(null);
 
   const stats = useMemo(
     () => ({
@@ -137,6 +140,7 @@ export function Library({ items, loading, error, onDelete }: Props) {
         <div className="items-grid">
           {visible.map((item) => {
             const deleting = deletingId === item.id;
+            const meta = metadataSourceInfo(item.game.metadataSource);
             return (
               <article key={item.id} className={`game-card ${deleting ? "removing" : ""}`}>
                 <div className="cover" style={coverStyle(item.game.coverUrl, item.game.id)}>
@@ -151,16 +155,28 @@ export function Library({ items, loading, error, onDelete }: Props) {
                     <h3 className="card-title" title={item.game.name}>
                       {item.game.name}
                     </h3>
-                    <button
-                      type="button"
-                      className="icon-btn danger"
-                      onClick={() => void handleDelete(item)}
-                      disabled={Boolean(deletingId)}
-                      aria-label={`Eliminar ${item.game.name}`}
-                      title="Eliminar de la biblioteca"
-                    >
-                      {deleting ? "…" : "✕"}
-                    </button>
+                    <div className="card-actions">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => setEditing(item)}
+                        disabled={Boolean(deletingId)}
+                        aria-label={`Editar ${item.game.name}`}
+                        title="Editar joc"
+                      >
+                        ✎
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn danger"
+                        onClick={() => void handleDelete(item)}
+                        disabled={Boolean(deletingId)}
+                        aria-label={`Eliminar ${item.game.name}`}
+                        title="Eliminar de la biblioteca"
+                      >
+                        {deleting ? "…" : "✕"}
+                      </button>
+                    </div>
                   </div>
                   {item.product && item.product.title !== item.game.name ? (
                     <p className="alt-title">{item.product.title}</p>
@@ -177,6 +193,9 @@ export function Library({ items, loading, error, onDelete }: Props) {
                     {item.product?.verified ? (
                       <span className="badge verified">Verificat</span>
                     ) : null}
+                    <span className={`badge ${meta.className}`} title={meta.title}>
+                      {meta.label}
+                    </span>
                     {item.game.genres.slice(0, 2).map((genre) => (
                       <span key={genre} className="badge subtle">
                         {genre}
@@ -201,6 +220,19 @@ export function Library({ items, loading, error, onDelete }: Props) {
           })}
         </div>
       )}
+
+      {editing ? (
+        <EditItemModal
+          key={editing.id}
+          mode="library"
+          item={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(updated) => {
+            onUpdated(updated as LibraryItem);
+            setEditing(null);
+          }}
+        />
+      ) : null}
     </section>
   );
 }

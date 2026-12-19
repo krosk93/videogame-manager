@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, type PublicLibrary as PublicLibraryData } from "../api";
-import { coverStyle, initials } from "../format";
+import { coverStyle, initials, metadataSourceInfo } from "../format";
 import { LogoMark } from "./Logo";
 
 function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) {
+  const meta = metadataSourceInfo(item.game.metadataSource);
   return (
     <article className="game-card">
       <div className="cover" style={coverStyle(item.game.coverUrl, item.game.id)}>
@@ -28,6 +29,9 @@ function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) 
           </span>
           <span className="badge platform">{item.platform}</span>
           {item.condition ? <span className="badge subtle">{item.condition}</span> : null}
+          <span className={`badge ${meta.className}`} title={meta.title}>
+            {meta.label}
+          </span>
           {item.game.genres.slice(0, 2).map((genre) => (
             <span key={genre} className="badge subtle">
               {genre}

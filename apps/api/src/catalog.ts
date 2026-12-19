@@ -553,7 +553,53 @@ export function createCatalogService(options: CatalogServiceOptions) {
     return updated;
   }
 
-  return { lookupCode, upsertManualProduct, upsertMetadataCandidate };
+  /** Clears metadata and retries the provider chain (LaunchBox -> IGDB). */
+  async function retryEnrichment(
+    gameId: string,
+    context: { platform?: string | null } = {},
+  ): Promise<GameRow | null> {
+    const current = db.select().from(games).where(eq(games.id, gameId)).get();
+    if (!current) return null;
+
+    const nowIso = now().toISOString();
+    db.update(games)
+      .set({
+        summary: null,
+        coverUrl: null,
+        igdbId: null,
+        launchboxId: null,
+        metadataSource: null,
+        developer: null,
+        publisher: null,
+        genres: null,
+        releaseDate: null,
+        esrb: null,
+        enrichmentAttemptedAt: null,
+        updatedAt: nowIso,
+      })
+      .where(eq(games.id, gameId))
+      .run();
+
+    const reset: GameRow = {
+      ...current,
+      summary: null,
+      coverUrl: null,
+      igdbId: null,
+      launchboxId: null,
+      metadataSource: null,
+      developer: null,
+      publisher: null,
+      genres: null,
+      releaseDate: null,
+      esrb: null,
+      enrichmentAttemptedAt: null,
+      updatedAt: nowIso,
+    };
+
+    return enrichGame(reset, context);
+  }
+
+  return { lookupCode, upsertManualProduct, upsertMetadataCandidate, retryEnrichment };
 }
 
 export type CatalogService = ReturnType<typeof createCatalogService>;
