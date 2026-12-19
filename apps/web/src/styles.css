@@ -715,12 +715,41 @@ select.input {
 }
 
 .library-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
   margin-bottom: 14px;
 }
 
 .search-input {
+  flex: 1 1 240px;
+  min-width: 0;
   width: 100%;
   background: rgba(8, 12, 19, 0.62);
+}
+
+.sort-controls {
+  display: flex;
+  flex: 0 1 270px;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 210px;
+}
+
+.sort-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.sort-row select.input {
+  flex: 1;
+  min-width: 0;
+}
+
+.sort-direction {
+  flex: 0 0 auto;
 }
 
 .library-panel .error-banner {
@@ -1390,6 +1419,14 @@ select.input {
     justify-content: center;
     padding: 8px 8px;
     font-size: 0.8rem;
+  }
+
+  .library-tools {
+    align-items: stretch;
+  }
+
+  .sort-controls {
+    flex: 1 1 100%;
   }
 
   .public-main {

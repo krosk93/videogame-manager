@@ -276,6 +276,8 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 
 - Pestanyes **Biblioteca**, **Desitjos** i **Compartir** a la barra superior (amb comptadors).
 - Biblioteca amb estadístiques (jocs, títols, físics, digitals), filtre i eliminació.
+- Biblioteca privada i pública: filtre per text i ordenació per nom, plataforma o
+  condició, amb botó per canviar entre ascendent i descendent.
 - Plataformes amb noms canònics unificats a totes les vistes, formularis i desitjos.
 - Afegir per **codi de barres / codi de títol**, per **nom** o manualment, tant a la
   biblioteca com a la llista de desitjos. El camp de codi accepta EAN/UPC o serials com

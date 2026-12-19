@@ -1,7 +1,13 @@
 import { useMemo, useState } from "react";
 import type { LibraryItem } from "../api";
 import { coverStyle, initials, metadataSourceInfo } from "../format";
+import {
+  sortLibraryItems,
+  type LibrarySortDirection,
+  type LibrarySortKey,
+} from "../librarySort";
 import { EditItemModal } from "./EditItemModal";
+import { LibrarySortControls } from "./LibrarySortControls";
 
 interface Props {
   items: LibraryItem[];
@@ -13,6 +19,8 @@ interface Props {
 
 export function Library({ items, loading, error, onDelete, onUpdated }: Props) {
   const [filter, setFilter] = useState("");
+  const [sortBy, setSortBy] = useState<LibrarySortKey>("name");
+  const [sortDirection, setSortDirection] = useState<LibrarySortDirection>("asc");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [editing, setEditing] = useState<LibraryItem | null>(null);
@@ -29,18 +37,20 @@ export function Library({ items, loading, error, onDelete, onUpdated }: Props) {
 
   const visible = useMemo(() => {
     const query = filter.trim().toLowerCase();
-    if (!query) return items;
-    return items.filter((item) =>
-      [
-        item.game.name,
-        item.product?.title ?? "",
-        item.platform,
-        item.condition ?? "",
-        item.notes ?? "",
-        item.product?.gtin ?? "",
-      ].some((value) => value.toLowerCase().includes(query)),
-    );
-  }, [items, filter]);
+    const filtered = !query
+      ? items
+      : items.filter((item) =>
+          [
+            item.game.name,
+            item.product?.title ?? "",
+            item.platform,
+            item.condition ?? "",
+            item.notes ?? "",
+            item.product?.gtin ?? "",
+          ].some((value) => value.toLowerCase().includes(query)),
+        );
+    return sortLibraryItems(filtered, sortBy, sortDirection);
+  }, [items, filter, sortBy, sortDirection]);
 
   async function handleDelete(item: LibraryItem) {
     if (deletingId) return;
@@ -94,6 +104,15 @@ export function Library({ items, loading, error, onDelete, onUpdated }: Props) {
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
           aria-label="Filtrar biblioteca"
+        />
+        <LibrarySortControls
+          idPrefix="library"
+          sortBy={sortBy}
+          direction={sortDirection}
+          onSortByChange={setSortBy}
+          onDirectionToggle={() =>
+            setSortDirection((previous) => (previous === "asc" ? "desc" : "asc"))
+          }
         />
       </div>
 

@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, type PublicLibrary as PublicLibraryData } from "../api";
 import { coverStyle, initials, metadataSourceInfo } from "../format";
+import {
+  sortLibraryItems,
+  type LibrarySortDirection,
+  type LibrarySortKey,
+} from "../librarySort";
+import { LibrarySortControls } from "./LibrarySortControls";
 import { LogoMark } from "./Logo";
 
 function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) {
@@ -54,6 +60,8 @@ export function PublicLibrary({ slug }: { slug: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [sortBy, setSortBy] = useState<LibrarySortKey>("name");
+  const [sortDirection, setSortDirection] = useState<LibrarySortDirection>("asc");
 
   useEffect(() => {
     let cancelled = false;
@@ -93,13 +101,18 @@ export function PublicLibrary({ slug }: { slug: string }) {
   const visible = useMemo(() => {
     const items = data?.items ?? [];
     const query = filter.trim().toLowerCase();
-    if (!query) return items;
-    return items.filter((item) =>
-      [item.game.name, item.platform, item.condition ?? "", item.game.genres.join(" ")].some(
-        (value) => value.toLowerCase().includes(query),
-      ),
-    );
-  }, [data, filter]);
+    const filtered = !query
+      ? items
+      : items.filter((item) =>
+          [
+            item.game.name,
+            item.platform,
+            item.condition ?? "",
+            item.game.genres.join(" "),
+          ].some((value) => value.toLowerCase().includes(query)),
+        );
+    return sortLibraryItems(filtered, sortBy, sortDirection);
+  }, [data, filter, sortBy, sortDirection]);
 
   return (
     <div className="public-shell">
@@ -165,10 +178,19 @@ export function PublicLibrary({ slug }: { slug: string }) {
                 <input
                   className="input search-input"
                   type="search"
-                  placeholder="Filtrar per títol, plataforma o gènere…"
+                  placeholder="Filtrar per títol, plataforma, condició o gènere…"
                   value={filter}
                   onChange={(event) => setFilter(event.target.value)}
                   aria-label="Filtrar biblioteca pública"
+                />
+                <LibrarySortControls
+                  idPrefix="public-library"
+                  sortBy={sortBy}
+                  direction={sortDirection}
+                  onSortByChange={setSortBy}
+                  onDirectionToggle={() =>
+                    setSortDirection((previous) => (previous === "asc" ? "desc" : "asc"))
+                  }
                 />
               </div>
 
