@@ -93,6 +93,27 @@ export function migrate(sqlite: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_wishlist_user ON wishlist_items(user_id);
     CREATE INDEX IF NOT EXISTS idx_wishlist_user_platform ON wishlist_items(user_id, platform);
 
+    CREATE TABLE IF NOT EXISTS title_codes (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      display_code TEXT NOT NULL,
+      game_id TEXT NOT NULL REFERENCES games(id),
+      platform TEXT,
+      region TEXT,
+      release_year INTEGER,
+      source TEXT NOT NULL,
+      raw TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_title_codes_game ON title_codes(game_id);
+
+    CREATE TABLE IF NOT EXISTS title_code_misses (
+      code TEXT PRIMARY KEY,
+      source TEXT,
+      fetched_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS lookup_cache (
       gtin TEXT PRIMARY KEY,
       status TEXT NOT NULL,

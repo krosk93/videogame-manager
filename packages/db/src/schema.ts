@@ -117,6 +117,34 @@ export const wishlistItems = sqliteTable(
   ],
 );
 
+export const titleCodes = sqliteTable(
+  "title_codes",
+  {
+    id: text("id").primaryKey(),
+    /** Compact normalized code, e.g. SLES53044. */
+    code: text("code").notNull().unique(),
+    /** Display form, e.g. SLES-53044. */
+    displayCode: text("display_code").notNull(),
+    gameId: text("game_id")
+      .notNull()
+      .references(() => games.id),
+    platform: text("platform"),
+    region: text("region"),
+    releaseYear: integer("release_year"),
+    source: text("source").notNull(),
+    raw: text("raw"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("idx_title_codes_game").on(table.gameId)],
+);
+
+export const titleCodeMisses = sqliteTable("title_code_misses", {
+  code: text("code").primaryKey(),
+  source: text("source"),
+  fetchedAt: text("fetched_at").notNull(),
+  expiresAt: text("expires_at").notNull(),
+});
+
 export const lookupCache = sqliteTable("lookup_cache", {
   gtin: text("gtin").primaryKey(),
   status: text("status").notNull(),
@@ -149,4 +177,5 @@ export type GameRow = typeof games.$inferSelect;
 export type ProductRow = typeof products.$inferSelect;
 export type LibraryItemRow = typeof libraryItems.$inferSelect;
 export type WishlistItemRow = typeof wishlistItems.$inferSelect;
+export type TitleCodeRow = typeof titleCodes.$inferSelect;
 export type LookupCacheRow = typeof lookupCache.$inferSelect;

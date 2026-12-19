@@ -19,15 +19,20 @@ import {
   type GameRow,
   type LibraryItemRow,
   type ProductRow,
+  type TitleCodeRow,
   type UserRow,
   type WishlistItemRow,
 } from "@vgm/db";
 import {
   InvalidBarcodeError,
+  InvalidTitleCodeError,
   ProviderUnavailableError,
+  formatTitleCode,
+  isTitleCode,
   type BarcodeProvider,
   type GameMetadata,
   type GameMetadataProvider,
+  type TitleCodeProvider,
 } from "@vgm/providers";
 import {
   clearSessionCookie,
@@ -45,6 +50,7 @@ import {
   type LookupOutcome,
   type LookupSuccess,
   type ManualProductResult,
+  type TitleCodeLookupSuccess,
 } from "./catalog";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -71,6 +77,7 @@ export interface BuildAppOptions {
   providers: BarcodeProvider[];
   /** Metadata providers in priority order (LaunchBox offline first, IGDB fallback). */
   metadataProviders?: GameMetadataProvider[];
+  titleCodeProvider?: TitleCodeProvider;
   logger?: FastifyServerOptions["logger"];
   negativeCacheTtlMs?: number;
   enrichmentRetryMs?: number;
@@ -136,7 +143,7 @@ function parseMetadataCandidate(value: unknown): GameMetadata | null {
 }
 
 function sendCatalogError(error: unknown, reply: FastifyReply): boolean {
-  if (error instanceof InvalidBarcodeError) {
+  if (error instanceof InvalidBarcodeError || error instanceof InvalidTitleCodeError) {
     reply.code(400).send({ error: "INVALID_CODE", message: error.message });
     return true;
   }
@@ -192,10 +199,41 @@ function gameDto(game: GameRow) {
   };
 }
 
+function titleCodeDto(row: TitleCodeRow) {
+  return {
+    code: row.displayCode,
+    normalizedCode: row.code,
+    platform: row.platform,
+    region: row.region,
+    releaseYear: row.releaseYear,
+    source: row.source,
+    gameId: row.gameId,
+  };
+}
+
+function lookupTitleCodeDto(outcome: TitleCodeLookupSuccess) {
+  return {
+    found: true as const,
+    kind: "title_code" as const,
+    code: outcome.titleCode.displayCode,
+    normalizedCode: outcome.normalizedCode,
+    gtin: null,
+    format: "title_code",
+    cached: outcome.cached,
+    source: outcome.titleCode.source,
+    confidence: outcome.titleCode.source === "manual" ? 100 : 80,
+    verified: outcome.titleCode.source === "manual",
+    product: null,
+    game: gameDto(outcome.game),
+    titleCode: titleCodeDto(outcome.titleCode),
+  };
+}
+
 function lookupDto(outcome: LookupSuccess) {
   const { normalized, cached, product, game } = outcome;
   return {
     found: true as const,
+    kind: "barcode" as const,
     code: normalized.code,
     gtin: normalized.gtin,
     format: normalized.format,
@@ -205,6 +243,7 @@ function lookupDto(outcome: LookupSuccess) {
     verified: product.verified,
     product: productDto(product),
     game: gameDto(game),
+    titleCode: null,
   };
 }
 
@@ -303,6 +342,7 @@ export function buildApp(options: BuildAppOptions) {
     db,
     providers: options.providers,
     metadataProviders: options.metadataProviders,
+    titleCodeProvider: options.titleCodeProvider,
     negativeCacheTtlMs: options.negativeCacheTtlMs,
     enrichmentRetryMs: options.enrichmentRetryMs,
   });
@@ -523,11 +563,35 @@ export function buildApp(options: BuildAppOptions) {
     "/lookup/:code",
     { preHandler: requireUser },
     async (request, reply) => {
+      const rawCode = request.params.code;
+      if (isTitleCode(rawCode)) {
+        try {
+          const outcome = await catalog.lookupTitleCode(rawCode);
+          if (!outcome.titleCode || !outcome.game) {
+            return reply.code(404).send({
+              found: false,
+              kind: "title_code",
+              error: "LOOKUP_NOT_FOUND",
+              code: formatTitleCode(outcome.normalizedCode),
+              gtin: null,
+              format: "title_code",
+              cached: outcome.cached,
+              message: "Codi de títol no trobat",
+            });
+          }
+          return lookupTitleCodeDto({ ...outcome, titleCode: outcome.titleCode, game: outcome.game });
+        } catch (error) {
+          if (!sendCatalogError(error, reply)) throw error;
+          return;
+        }
+      }
+
       try {
-        const outcome = await catalog.lookupCode(request.params.code);
+        const outcome = await catalog.lookupCode(rawCode);
         if (!outcome.product) {
           return reply.code(404).send({
             found: false,
+            kind: "barcode",
             error: "LOOKUP_NOT_FOUND",
             code: outcome.normalized.code,
             gtin: outcome.normalized.gtin,
@@ -556,6 +620,40 @@ export function buildApp(options: BuildAppOptions) {
       const platform = asText(request.query?.platform, 80);
       const parsedLimit = Number.parseInt(String(request.query?.limit ?? "8"), 10);
       const limit = Number.isFinite(parsedLimit) ? Math.min(20, Math.max(1, parsedLimit)) : 8;
+
+      if (isTitleCode(query)) {
+        try {
+          const outcome = await catalog.lookupTitleCode(query);
+          if (outcome.titleCode && outcome.game) {
+            const g = outcome.game;
+            return {
+              source: "title_code",
+              results: [
+                {
+                  source: "title_code",
+                  externalId: outcome.titleCode.displayCode,
+                  name: g.name,
+                  summary: g.summary,
+                  coverUrl: g.coverUrl,
+                  releaseDate: g.releaseDate,
+                  developer: g.developer,
+                  publisher: g.publisher,
+                  genres: parseGenres(g.genres),
+                  platforms: outcome.titleCode.platform ? [outcome.titleCode.platform] : [],
+                  esrb: g.esrb,
+                },
+              ],
+            };
+          }
+          return { results: [], source: null };
+        } catch (error) {
+          if (error instanceof ProviderUnavailableError) {
+            return reply.code(503).send({ error: "PROVIDER_UNAVAILABLE", message: error.message });
+          }
+          if (!sendCatalogError(error, reply)) throw error;
+          return;
+        }
+      }
 
       // Priority order: LaunchBox offline first, then IGDB (if configured).
       for (const provider of options.metadataProviders ?? []) {
@@ -640,6 +738,48 @@ export function buildApp(options: BuildAppOptions) {
           .code(400)
           .send({ error: "INVALID_STATUS", message: "status no vàlid" });
       }
+      const platformInput = asText(body.platform, 80);
+
+      if (isTitleCode(code)) {
+        let tc;
+        try {
+          tc = await catalog.lookupTitleCode(code);
+        } catch (error) {
+          if (!sendCatalogError(error, reply)) throw error;
+          return;
+        }
+        if (!tc.titleCode || !tc.game) {
+          return reply.code(404).send({
+            found: false,
+            kind: "title_code",
+            error: "LOOKUP_NOT_FOUND",
+            code: formatTitleCode(tc.normalizedCode),
+            gtin: null,
+            format: "title_code",
+            cached: tc.cached,
+            message: "Codi de títol no trobat. El pots afegir manualment.",
+          });
+        }
+        const nowIso = new Date().toISOString();
+        const titleItem: LibraryItemRow = {
+          id: randomUUID(),
+          userId: request.user!.id,
+          gameId: tc.game.id,
+          productId: null,
+          platform: platformInput ?? tc.titleCode.platform ?? "Unknown",
+          ownership,
+          status,
+          condition: asText(body.condition, 80),
+          notes: asText(body.notes, 2000),
+          acquiredAt: asText(body.acquiredAt, 40),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        db.insert(libraryItems).values(titleItem).run();
+        return reply
+          .code(201)
+          .send({ item: itemDto({ item: titleItem, game: tc.game, product: null }) });
+      }
 
       let outcome: LookupOutcome;
       try {
@@ -652,6 +792,7 @@ export function buildApp(options: BuildAppOptions) {
       if (!outcome.product) {
         return reply.code(404).send({
           found: false,
+          kind: "barcode",
           error: "LOOKUP_NOT_FOUND",
           code: outcome.normalized.code,
           gtin: outcome.normalized.gtin,
@@ -667,7 +808,7 @@ export function buildApp(options: BuildAppOptions) {
         userId: request.user!.id,
         gameId: outcome.game.id,
         productId: outcome.product.id,
-        platform: asText(body.platform, 80) ?? outcome.product.platform ?? "Unknown",
+        platform: platformInput ?? outcome.product.platform ?? "Unknown",
         ownership,
         status,
         condition: asText(body.condition, 80),
@@ -727,7 +868,7 @@ export function buildApp(options: BuildAppOptions) {
         userId: request.user!.id,
         gameId: manual.game.id,
         productId: manual.product?.id ?? null,
-        platform: platformInput ?? manual.product?.platform ?? "Unknown",
+        platform: platformInput ?? manual.product?.platform ?? manual.titleCode?.platform ?? "Unknown",
         ownership,
         status,
         condition: asText(body.condition, 80),
@@ -768,14 +909,34 @@ export function buildApp(options: BuildAppOptions) {
         return reply.code(400).send({ error: "INVALID_STATUS", message: "status no vàlid" });
       }
 
-      const game = catalog.upsertMetadataCandidate(candidate);
+      let game;
+      let platformDefault = candidate.platforms[0] ?? "Unknown";
+      if (candidate.source === "title_code") {
+        let tc;
+        try {
+          tc = await catalog.lookupTitleCode(candidate.externalId);
+        } catch (error) {
+          if (!sendCatalogError(error, reply)) throw error;
+          return;
+        }
+        if (!tc.titleCode || !tc.game) {
+          return reply.code(404).send({
+            error: "LOOKUP_NOT_FOUND",
+            message: "Codi de títol no trobat",
+          });
+        }
+        game = tc.game;
+        platformDefault = tc.titleCode.platform ?? platformDefault;
+      } else {
+        game = catalog.upsertMetadataCandidate(candidate);
+      }
       const nowIso = new Date().toISOString();
       const item: LibraryItemRow = {
         id: randomUUID(),
         userId: request.user!.id,
         gameId: game.id,
         productId: null,
-        platform: asText(body.platform, 80) ?? candidate.platforms[0] ?? "Unknown",
+        platform: asText(body.platform, 80) ?? platformDefault,
         ownership,
         status,
         condition: asText(body.condition, 80),
@@ -927,6 +1088,39 @@ export function buildApp(options: BuildAppOptions) {
       if (!code) {
         return reply.code(400).send({ error: "MISSING_CODE", message: "Cal indicar un codi EAN/UPC" });
       }
+      const platformInput = asText(body.platform, 80);
+
+      if (isTitleCode(code)) {
+        let tc;
+        try {
+          tc = await catalog.lookupTitleCode(code);
+        } catch (error) {
+          if (!sendCatalogError(error, reply)) throw error;
+          return;
+        }
+        if (!tc.titleCode || !tc.game) {
+          return reply.code(404).send({
+            found: false,
+            kind: "title_code",
+            error: "LOOKUP_NOT_FOUND",
+            code: formatTitleCode(tc.normalizedCode),
+            gtin: null,
+            format: "title_code",
+            cached: tc.cached,
+            message: "Codi de títol no trobat. El pots afegir manualment.",
+          });
+        }
+        const titleCreated = insertWishlistItem(
+          request.user!,
+          tc.game,
+          null,
+          platformInput ?? tc.titleCode.platform ?? "Unknown",
+          asText(body.notes, 2000),
+          reply,
+        );
+        if (!titleCreated) return;
+        return reply.code(201).send({ item: titleCreated });
+      }
 
       let outcome: LookupOutcome;
       try {
@@ -948,7 +1142,7 @@ export function buildApp(options: BuildAppOptions) {
         });
       }
 
-      const platform = asText(body.platform, 80) ?? outcome.product.platform ?? "Unknown";
+      const platform = platformInput ?? outcome.product.platform ?? "Unknown";
       const created = insertWishlistItem(
         request.user!,
         outcome.game,
@@ -986,7 +1180,7 @@ export function buildApp(options: BuildAppOptions) {
         return;
       }
 
-      const platform = platformInput ?? manual.product?.platform ?? "Unknown";
+      const platform = platformInput ?? manual.product?.platform ?? manual.titleCode?.platform ?? "Unknown";
       const created = insertWishlistItem(
         request.user!,
         manual.game,
@@ -1013,8 +1207,28 @@ export function buildApp(options: BuildAppOptions) {
         });
       }
 
-      const game = catalog.upsertMetadataCandidate(candidate);
-      const platform = asText(body.platform, 80) ?? candidate.platforms[0] ?? "Unknown";
+      let game;
+      let platformDefault = candidate.platforms[0] ?? "Unknown";
+      if (candidate.source === "title_code") {
+        let tc;
+        try {
+          tc = await catalog.lookupTitleCode(candidate.externalId);
+        } catch (error) {
+          if (!sendCatalogError(error, reply)) throw error;
+          return;
+        }
+        if (!tc.titleCode || !tc.game) {
+          return reply.code(404).send({
+            error: "LOOKUP_NOT_FOUND",
+            message: "Codi de títol no trobat",
+          });
+        }
+        game = tc.game;
+        platformDefault = tc.titleCode.platform ?? platformDefault;
+      } else {
+        game = catalog.upsertMetadataCandidate(candidate);
+      }
+      const platform = asText(body.platform, 80) ?? platformDefault;
       const created = insertWishlistItem(
         request.user!,
         game,

@@ -64,6 +64,9 @@ export const config = {
   igdbClientId: env("IGDB_CLIENT_ID"),
   igdbClientSecret: env("IGDB_CLIENT_SECRET"),
 
+  // Title Screen API for publisher/disc serial codes (SLES-53044…). Free, no key.
+  titleScreenEnabled: bool(process.env.TITLESCREEN_ENABLED, true),
+
   // Offline LaunchBox catalog (priority metadata source when the DB exists).
   launchboxDbPath,
   launchboxCoverRegion,

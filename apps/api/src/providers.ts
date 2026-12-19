@@ -4,10 +4,12 @@ import {
   createBarcodeReportProvider,
   createEanSearchProvider,
   createIgdbClient,
+  createTitleScreenProvider,
   createUpcItemDbProvider,
   createVaultProvider,
   type BarcodeProvider,
   type GameMetadataProvider,
+  type TitleCodeProvider,
 } from "@vgm/providers";
 import { createLaunchBoxProvider } from "@vgm/launchbox";
 import { config } from "./config";
@@ -70,4 +72,10 @@ export function buildMetadataProviders(): GameMetadataProvider[] {
   }
 
   return providers;
+}
+
+/** Publisher/disc serial resolver (SLES-53044, SLUS-20872, …). */
+export function buildTitleCodeProvider(): TitleCodeProvider | undefined {
+  if (!config.titleScreenEnabled) return undefined;
+  return createTitleScreenProvider();
 }

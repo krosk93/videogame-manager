@@ -1,15 +1,29 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { games, lookupCache, products, type Db, type GameRow, type ProductRow } from "@vgm/db";
+import {
+  games,
+  lookupCache,
+  products,
+  titleCodeMisses,
+  titleCodes,
+  type Db,
+  type GameRow,
+  type ProductRow,
+  type TitleCodeRow,
+} from "@vgm/db";
 import {
   cleanGameTitleForSearch,
+  formatTitleCode,
+  InvalidTitleCodeError,
   normalizeCode,
+  normalizeTitleCode,
   ProviderUnavailableError,
   type BarcodeProvider,
   type GameMetadata,
   type GameMetadataProvider,
   type NormalizedCode,
   type ProviderResult,
+  type TitleCodeProvider,
 } from "@vgm/providers";
 
 export interface CatalogServiceOptions {
@@ -17,6 +31,8 @@ export interface CatalogServiceOptions {
   providers: BarcodeProvider[];
   /** Metadata providers in priority order (e.g. LaunchBox offline, then IGDB). */
   metadataProviders?: GameMetadataProvider[];
+  /** Resolves publisher/disc serials such as SLES-53044 (Title Screen API). */
+  titleCodeProvider?: TitleCodeProvider;
   /** How long a "not found" result is trusted before asking providers again. */
   negativeCacheTtlMs?: number;
   /** How long before retrying a failed/unmatched metadata enrichment attempt. */
@@ -54,7 +70,24 @@ export interface ManualProductResult {
   game: GameRow;
   product: ProductRow | null;
   normalized: NormalizedCode | null;
+  titleCode: TitleCodeRow | null;
 }
+
+export interface TitleCodeLookupSuccess {
+  normalizedCode: string;
+  cached: boolean;
+  titleCode: TitleCodeRow;
+  game: GameRow;
+}
+
+export interface TitleCodeLookupNotFound {
+  normalizedCode: string;
+  cached: boolean;
+  titleCode: null;
+  game: null;
+}
+
+export type TitleCodeLookupOutcome = TitleCodeLookupSuccess | TitleCodeLookupNotFound;
 
 interface StoredLookup {
   product: ProductRow;
@@ -67,10 +100,12 @@ const DEFAULT_ENRICHMENT_RETRY_MS = 24 * 60 * 60 * 1000;
 export function createCatalogService(options: CatalogServiceOptions) {
   const { db, providers } = options;
   const metadataProviders = options.metadataProviders ?? [];
+  const titleCodeProvider = options.titleCodeProvider;
   const negativeTtlMs = options.negativeCacheTtlMs ?? DEFAULT_NEGATIVE_TTL_MS;
   const enrichmentRetryMs = options.enrichmentRetryMs ?? DEFAULT_ENRICHMENT_RETRY_MS;
   const now = options.now ?? (() => new Date());
   const inFlight = new Map<string, Promise<StoredLookup | null>>();
+  const inFlightTitleCodes = new Map<string, Promise<TitleCodeLookupOutcome>>();
 
   function findProductWithGame(gtin: string): StoredLookup | null {
     return (
@@ -375,16 +410,162 @@ export function createCatalogService(options: CatalogServiceOptions) {
     }
   }
 
+  async function lookupTitleCode(raw: string): Promise<TitleCodeLookupOutcome> {
+    const normalizedCode = normalizeTitleCode(raw);
+    if (!normalizedCode) throw new InvalidTitleCodeError("Codi de títol no vàlid");
+
+    const local = db
+      .select({ titleCode: titleCodes, game: games })
+      .from(titleCodes)
+      .innerJoin(games, eq(titleCodes.gameId, games.id))
+      .where(eq(titleCodes.code, normalizedCode))
+      .get();
+    if (local) {
+      return { normalizedCode, cached: true, titleCode: local.titleCode, game: local.game };
+    }
+
+    const miss = db
+      .select()
+      .from(titleCodeMisses)
+      .where(eq(titleCodeMisses.code, normalizedCode))
+      .get();
+    if (miss && miss.expiresAt > now().toISOString()) {
+      return { normalizedCode, cached: true, titleCode: null, game: null };
+    }
+
+    const pending = inFlightTitleCodes.get(normalizedCode);
+    if (pending) {
+      const outcome = await pending;
+      return { ...outcome, cached: true };
+    }
+
+    const flight = (async (): Promise<TitleCodeLookupOutcome> => {
+      const nowDate = now();
+      const nowIso = nowDate.toISOString();
+      if (!titleCodeProvider) {
+        return { normalizedCode, cached: false, titleCode: null, game: null };
+      }
+
+      const result = await titleCodeProvider.lookup(normalizedCode);
+      if (!result) {
+        const expiresAt = new Date(nowDate.getTime() + negativeTtlMs).toISOString();
+        db.insert(titleCodeMisses)
+          .values({
+            code: normalizedCode,
+            source: titleCodeProvider.name,
+            fetchedAt: nowIso,
+            expiresAt,
+          })
+          .onConflictDoUpdate({
+            target: titleCodeMisses.code,
+            set: { source: titleCodeProvider.name, fetchedAt: nowIso, expiresAt },
+          })
+          .run();
+        return { normalizedCode, cached: false, titleCode: null, game: null };
+      }
+
+      const game = await enrichGame(findOrCreateGame(result.title), {
+        platform: result.platform ?? null,
+      });
+      const displayCode = result.displayCode?.trim() || formatTitleCode(normalizedCode);
+      const raw = result.raw === undefined ? null : JSON.stringify(result.raw);
+      db.insert(titleCodes)
+        .values({
+          id: randomUUID(),
+          code: normalizedCode,
+          displayCode,
+          gameId: game.id,
+          platform: result.platform ?? null,
+          region: result.region ?? null,
+          releaseYear: result.releaseYear ?? null,
+          source: result.source,
+          raw,
+          createdAt: nowIso,
+        })
+        .onConflictDoUpdate({
+          target: titleCodes.code,
+          set: {
+            displayCode,
+            gameId: game.id,
+            platform: result.platform ?? null,
+            region: result.region ?? null,
+            releaseYear: result.releaseYear ?? null,
+            source: result.source,
+            raw,
+          },
+        })
+        .run();
+
+      const stored = db
+        .select()
+        .from(titleCodes)
+        .where(eq(titleCodes.code, normalizedCode))
+        .get();
+      if (!stored) {
+        return { normalizedCode, cached: false, titleCode: null, game: null };
+      }
+      return { normalizedCode, cached: false, titleCode: stored, game };
+    })();
+
+    inFlightTitleCodes.set(normalizedCode, flight);
+    try {
+      return await flight;
+    } finally {
+      inFlightTitleCodes.delete(normalizedCode);
+    }
+  }
+
   async function upsertManualProduct(input: ManualProductInput): Promise<ManualProductResult> {
     const nowIso = now().toISOString();
-    const normalized = input.code ? normalizeCode(input.code) : null;
+    const normalizedTitleCode = input.code ? normalizeTitleCode(input.code) : null;
+    const normalized =
+      input.code && !normalizedTitleCode ? normalizeCode(input.code) : null;
     const game = findOrCreateGame(input.title, {
       developer: input.developer,
       publisher: input.publisher,
     });
 
     let product: ProductRow | null = null;
-    if (normalized) {
+    let titleCode: TitleCodeRow | null = null;
+
+    if (normalizedTitleCode) {
+      const existingCode = db
+        .select()
+        .from(titleCodes)
+        .where(eq(titleCodes.code, normalizedTitleCode))
+        .get();
+      const displayCode = formatTitleCode(normalizedTitleCode);
+      const platform = input.platform?.trim() || existingCode?.platform || null;
+      const region = input.region?.trim() || existingCode?.region || null;
+      const raw = JSON.stringify({ manual: true });
+      db.insert(titleCodes)
+        .values({
+          id: randomUUID(),
+          code: normalizedTitleCode,
+          displayCode,
+          gameId: game.id,
+          platform,
+          region,
+          releaseYear: existingCode?.releaseYear ?? null,
+          source: "manual",
+          raw,
+          createdAt: nowIso,
+        })
+        .onConflictDoUpdate({
+          target: titleCodes.code,
+          set: {
+            displayCode,
+            gameId: game.id,
+            platform,
+            region,
+            source: "manual",
+            raw,
+          },
+        })
+        .run();
+      titleCode =
+        db.select().from(titleCodes).where(eq(titleCodes.code, normalizedTitleCode)).get() ?? null;
+    } else if (normalized) {
       const existing = db.select().from(products).where(eq(products.gtin, normalized.gtin)).get();
       const platform = input.platform?.trim() || existing?.platform || null;
       const region = input.region?.trim() || existing?.region || null;
@@ -466,9 +647,9 @@ export function createCatalogService(options: CatalogServiceOptions) {
     }
 
     const enrichedGame = await enrichGame(game, {
-      platform: input.platform ?? product?.platform ?? null,
+      platform: input.platform ?? product?.platform ?? titleCode?.platform ?? null,
     });
-    return { game: enrichedGame, product, normalized };
+    return { game: enrichedGame, product, normalized, titleCode };
   }
 
   function upsertMetadataCandidate(candidate: GameMetadata): GameRow {
@@ -599,7 +780,13 @@ export function createCatalogService(options: CatalogServiceOptions) {
     return enrichGame(reset, context);
   }
 
-  return { lookupCode, upsertManualProduct, upsertMetadataCandidate, retryEnrichment };
+  return {
+    lookupCode,
+    lookupTitleCode,
+    upsertManualProduct,
+    upsertMetadataCandidate,
+    retryEnrichment,
+  };
 }
 
 export type CatalogService = ReturnType<typeof createCatalogService>;

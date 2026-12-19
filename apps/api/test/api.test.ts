@@ -8,6 +8,8 @@ import {
   type GameMetadataSearchOptions,
   type NormalizedCode,
   type ProviderResult,
+  type TitleCodeLookupResult,
+  type TitleCodeProvider,
 } from "@vgm/providers";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app";
@@ -47,6 +49,19 @@ class FakeMetadataProvider implements GameMetadataProvider {
   }
 }
 
+class FakeTitleCodeProvider implements TitleCodeProvider {
+  name = "titlescreen";
+  calls: string[] = [];
+  results = new Map<string, TitleCodeLookupResult>();
+  error: Error | null = null;
+
+  async lookup(code: string): Promise<TitleCodeLookupResult | null> {
+    this.calls.push(code);
+    if (this.error) throw this.error;
+    return this.results.get(code) ?? null;
+  }
+}
+
 interface Ctx {
   app: FastifyInstance;
   provider: FakeProvider;
@@ -56,7 +71,11 @@ interface Ctx {
 }
 
 async function createCtx(
-  options: { metadata?: FakeMetadataProvider; metadataProviders?: FakeMetadataProvider[] } = {},
+  options: {
+    metadata?: FakeMetadataProvider;
+    metadataProviders?: FakeMetadataProvider[];
+    titleCodeProvider?: TitleCodeProvider;
+  } = {},
 ): Promise<Ctx> {
   const provider = new FakeProvider();
   const metadataProviders = options.metadataProviders ?? (options.metadata ? [options.metadata] : undefined);
@@ -66,6 +85,7 @@ async function createCtx(
     db,
     providers: [provider],
     metadataProviders,
+    titleCodeProvider: options.titleCodeProvider,
     negativeCacheTtlMs: 60_000,
     enrichmentRetryMs: 60_000,
   });
@@ -1218,6 +1238,205 @@ describe("API", () => {
       expect(del.statusCode).toBe(200);
       const list = await app.inject({ method: "GET", url: "/wishlist", headers: auth(token) });
       expect(list.json().items).toHaveLength(0);
+    });
+  });
+
+  describe("title codes (publisher/disc serials)", () => {
+    const juicedMeta: GameMetadata = {
+      source: "launchbox",
+      externalId: "4860",
+      name: "Juiced",
+      summary: "Racing",
+      coverUrl: "https://images.launchbox-app.com/juiced.jpg",
+      releaseDate: "2005-06-15",
+      developer: "Juice Games",
+      publisher: "THQ",
+      genres: ["Racing"],
+      platforms: ["Sony Playstation 2"],
+      esrb: "E - Everyone",
+    };
+
+    function setup() {
+      const titleProvider = new FakeTitleCodeProvider();
+      titleProvider.results.set("SLES53044", {
+        code: "SLES53044",
+        displayCode: "SLES-53044",
+        title: "Juiced",
+        platform: "PlayStation 2",
+        region: "PAL EU",
+        releaseYear: 2005,
+        source: "titlescreen",
+        raw: { matches: [] },
+      });
+      const launchbox = new FakeMetadataProvider("launchbox");
+      launchbox.results = [juicedMeta];
+      return { titleProvider, launchbox };
+    }
+
+    it("looks up, caches, enriches and searches SLES-53044", async () => {
+      const { titleProvider, launchbox } = setup();
+      const local = await createCtx({
+        metadataProviders: [launchbox],
+        titleCodeProvider: titleProvider,
+      });
+      try {
+        const { token } = await register(local.app);
+        const unauth = await local.app.inject({ method: "GET", url: "/lookup/SLES-53044" });
+        expect(unauth.statusCode).toBe(401);
+
+        const first = await local.app.inject({
+          method: "GET",
+          url: "/lookup/SLES-53044",
+          headers: auth(token),
+        });
+        expect(first.statusCode).toBe(200);
+        expect(first.json()).toMatchObject({
+          found: true,
+          kind: "title_code",
+          code: "SLES-53044",
+          normalizedCode: "SLES53044",
+          gtin: null,
+          format: "title_code",
+          cached: false,
+          source: "titlescreen",
+          product: null,
+          titleCode: {
+            code: "SLES-53044",
+            normalizedCode: "SLES53044",
+            platform: "PlayStation 2",
+            region: "PAL EU",
+            releaseYear: 2005,
+            source: "titlescreen",
+          },
+          game: {
+            name: "Juiced",
+            metadataSource: "launchbox",
+            coverUrl: juicedMeta.coverUrl,
+            genres: ["Racing"],
+          },
+        });
+        expect(titleProvider.calls).toEqual(["SLES53044"]);
+        expect(launchbox.calls).toEqual(["Juiced"]);
+        expect(launchbox.platformHints).toEqual(["PlayStation 2"]);
+
+        const second = await local.app.inject({
+          method: "GET",
+          url: "/lookup/SLES53044",
+          headers: auth(token),
+        });
+        expect(second.statusCode).toBe(200);
+        expect(second.json().cached).toBe(true);
+        expect(titleProvider.calls).toHaveLength(1);
+
+        const search = await local.app.inject({
+          method: "GET",
+          url: "/search?q=SLES-53044",
+          headers: auth(token),
+        });
+        expect(search.statusCode).toBe(200);
+        expect(search.json()).toMatchObject({
+          source: "title_code",
+          results: [
+            {
+              source: "title_code",
+              externalId: "SLES-53044",
+              name: "Juiced",
+              platforms: ["PlayStation 2"],
+              coverUrl: juicedMeta.coverUrl,
+            },
+          ],
+        });
+        expect(titleProvider.calls).toHaveLength(1);
+
+        const unknown1 = await local.app.inject({
+          method: "GET",
+          url: "/lookup/SLES-00000",
+          headers: auth(token),
+        });
+        expect(unknown1.statusCode).toBe(404);
+        expect(unknown1.json()).toMatchObject({ kind: "title_code", error: "LOOKUP_NOT_FOUND", cached: false });
+        const unknown2 = await local.app.inject({
+          method: "GET",
+          url: "/lookup/SLES-00000",
+          headers: auth(token),
+        });
+        expect(unknown2.statusCode).toBe(404);
+        expect(unknown2.json().cached).toBe(true);
+        expect(titleProvider.calls).toEqual(["SLES53044", "SLES00000"]);
+      } finally {
+        await local.app.close();
+        local.sqlite.close();
+      }
+    });
+
+    it("adds library/wishlist items by title code and supports manual title codes", async () => {
+      const { titleProvider, launchbox } = setup();
+      const local = await createCtx({
+        metadataProviders: [launchbox],
+        titleCodeProvider: titleProvider,
+      });
+      try {
+        const { token } = await register(local.app);
+
+        const library = await local.app.inject({
+          method: "POST",
+          url: "/library/items",
+          headers: auth(token),
+          payload: { code: "SLES-53044", ownership: "physical", notes: "PAL" },
+        });
+        expect(library.statusCode).toBe(201);
+        expect(library.json().item).toMatchObject({
+          platform: "PlayStation 2",
+          notes: "PAL",
+          product: null,
+          game: { name: "Juiced" },
+        });
+
+        const wish = await local.app.inject({
+          method: "POST",
+          url: "/wishlist/items",
+          headers: auth(token),
+          payload: { code: "SLES-53044", platform: "PC" },
+        });
+        expect(wish.statusCode).toBe(201);
+        expect(wish.json().item).toMatchObject({ platform: "PC", product: null, game: { name: "Juiced" } });
+
+        const dup = await local.app.inject({
+          method: "POST",
+          url: "/wishlist/items",
+          headers: auth(token),
+          payload: { code: "SLES-53044", platform: "PC" },
+        });
+        expect(dup.statusCode).toBe(409);
+        expect(dup.json().error).toBe("ALREADY_WISHLISTED");
+
+        const manual = await local.app.inject({
+          method: "POST",
+          url: "/library/items/manual",
+          headers: auth(token),
+          payload: { title: "Juiced", code: "SLES-53151", platform: "PlayStation 2" },
+        });
+        expect(manual.statusCode).toBe(201);
+        expect(manual.json().item).toMatchObject({ platform: "PlayStation 2", product: null });
+
+        // Manual title code is stored locally and resolved without hitting the provider.
+        const manualLookup = await local.app.inject({
+          method: "GET",
+          url: "/lookup/SLES-53151",
+          headers: auth(token),
+        });
+        expect(manualLookup.statusCode).toBe(200);
+        expect(manualLookup.json()).toMatchObject({
+          kind: "title_code",
+          cached: true,
+          source: "manual",
+          titleCode: { code: "SLES-53151", source: "manual" },
+        });
+        expect(titleProvider.calls).toEqual(["SLES53044"]);
+      } finally {
+        await local.app.close();
+        local.sqlite.close();
+      }
     });
   });
 

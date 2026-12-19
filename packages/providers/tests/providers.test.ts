@@ -7,11 +7,15 @@ import {
   createBarcodeReportProvider,
   createEanSearchProvider,
   createIgdbClient,
+  createTitleScreenProvider,
   createUpcItemDbProvider,
   createVaultProvider,
+  formatTitleCode,
   gtinToUpcItemDbCode,
   inferPlatformFromTitle,
+  isTitleCode,
   normalizeCode,
+  normalizeTitleCode,
 } from "../src";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -332,5 +336,70 @@ describe("IGDB metadata provider", () => {
 
     const igdb = createIgdbClient({ clientId: "cid", clientSecret: "secret", fetchImpl });
     await expect(igdb.searchGames("Tekken 5")).rejects.toBeInstanceOf(ProviderUnavailableError);
+  });
+});
+
+describe("Title codes and Title Screen provider", () => {
+  it("normalizes, formats and detects publisher/disc serials", () => {
+    expect(normalizeTitleCode("SLES-53044")).toBe("SLES53044");
+    expect(normalizeTitleCode(" sles_530.44 ")).toBe("SLES53044");
+    expect(normalizeTitleCode("SLES-53044/P")).toBe("SLES53044");
+    expect(formatTitleCode("SLES53044")).toBe("SLES-53044");
+    expect(isTitleCode("SLUS-20872")).toBe(true);
+    expect(normalizeTitleCode("5021290092723")).toBeNull();
+    expect(normalizeTitleCode("Forspoken")).toBeNull();
+  });
+
+  it("resolves Juiced SLES-53044 and maps platform/region/year", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        matches: [
+          {
+            basis: "serial",
+            dump: {
+              id: 59964,
+              name: "Juiced (Europe, Australia) (En,Fr,De,Es)",
+              platform: "ps2",
+              region: "Europe",
+            },
+            releases: [
+              {
+                id: "rftcj233",
+                platform: "ps2",
+                region: "EU",
+                title: "Juiced",
+                year: "2005",
+              },
+            ],
+            work: { id: "wgdeqq83", title: "Juiced" },
+          },
+        ],
+      }),
+    ) as unknown as typeof fetch;
+
+    const provider = createTitleScreenProvider({ fetchImpl });
+    const result = await provider.lookup("SLES53044");
+
+    expect(result).toMatchObject({
+      code: "SLES53044",
+      displayCode: "SLES-53044",
+      title: "Juiced",
+      platform: "PlayStation 2",
+      region: "PAL EU",
+      releaseYear: 2005,
+      source: "titlescreen",
+    });
+    const url = (fetchImpl as unknown as { mock: { calls: Array<[string]> } }).mock.calls[0]![0];
+    expect(url).toContain("/api/v1/lookup?serial=SLES53044");
+  });
+
+  it("returns null when unknown and throws when rate-limited", async () => {
+    const emptyFetch = vi.fn(async () => jsonResponse({ matches: [] })) as unknown as typeof fetch;
+    expect(await createTitleScreenProvider({ fetchImpl: emptyFetch }).lookup("SLES00000")).toBeNull();
+
+    const limitedFetch = vi.fn(async () => jsonResponse({}, 429)) as unknown as typeof fetch;
+    await expect(
+      createTitleScreenProvider({ fetchImpl: limitedFetch }).lookup("SLES53044"),
+    ).rejects.toBeInstanceOf(ProviderUnavailableError);
   });
 });

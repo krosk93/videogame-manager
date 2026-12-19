@@ -148,18 +148,18 @@ no requereixen sessió.
 | POST | `/auth/login` | `{ email, password }` → `{ user }` + `Set-Cookie` |
 | POST | `/auth/logout` | Tanca la sessió i esborra la cookie |
 | GET | `/auth/me` | Usuari autenticat |
-| GET | `/lookup/:code` | Lookup cache-first. 404 `LOOKUP_NOT_FOUND` si no apareix; 503 `PROVIDER_UNAVAILABLE` si el proveïdor falla |
-| GET | `/search?q=…&platform=…&limit=…` | Cerca per nom. LaunchBox offline primer (exacte/àlies/prefix/subcadena) i IGDB com a fallback. Retorna `{ results, source }` |
+| GET | `/lookup/:code` | Lookup cache-first. Accepta **EAN/UPC** o **codi de títol** (`SLES-53044`, `SLES53044`, `SLUS20872`…). Retorna `kind: "barcode"` o `kind: "title_code"`. 404 `LOOKUP_NOT_FOUND` si no apareix; 503 `PROVIDER_UNAVAILABLE` si el proveïdor falla |
+| GET | `/search?q=…&platform=…&limit=…` | Cerca per nom o codi de títol. Si `q` és un serial (`SLES-53044`) el resol; si no, LaunchBox offline primer (exacte/àlies/prefix/subcadena) i IGDB com a fallback. Retorna `{ results, source }` |
 | GET | `/igdb/search?q=…` | Cerca candidats directament a IGDB (requereix IGDB configurat). 503 `IGDB_NOT_CONFIGURED` si no ho està |
 | GET | `/library` | Llista els jocs de l'usuari |
-| POST | `/library/items` | `{ code, ownership?, condition?, notes?, platform? }` → resol el codi i l'afegeix |
+| POST | `/library/items` | `{ code, ownership?, condition?, notes?, platform? }` → resol el codi (EAN/UPC o codi de títol) i l'afegeix |
 | POST | `/library/items/manual` | `{ title, code?, platform?, ownership?, condition?, notes? }` → alta o correcció manual |
 | POST | `/library/items/metadata` | `{ candidate, platform?, ownership?, condition?, notes? }` → afegeix un joc triat d'una cerca per nom (sense producte/GTIN) |
 | POST | `/wishlist/items/metadata` | `{ candidate, platform?, notes? }` → afegeix un joc triat d'una cerca per nom als desitjos |
 | PATCH | `/library/items/:id` | Actualitza `title` (títol del joc), `ownership`, `status`, `condition`, `notes`, `platform`, `acquiredAt`. En editar `title` o `platform`, reinicia i repeteix la cerca de metadata (LaunchBox → IGDB) |
 | DELETE | `/library/items/:id` | Elimina un element de la biblioteca |
 | GET | `/wishlist` | Llista de desitjos + `groups` per plataforma (`?platform=` per filtrar) |
-| POST | `/wishlist/items` | `{ code, platform?, notes? }` → afegeix un joc als desitjos (409 si ja el tens o ja és a la llista) |
+| POST | `/wishlist/items` | `{ code, platform?, notes? }` → afegeix un joc als desitjos per EAN/UPC o codi de títol (409 si ja el tens o ja és a la llista) |
 | POST | `/wishlist/items/manual` | `{ title, code?, platform?, notes? }` → alta manual als desitjos |
 | PATCH | `/wishlist/items/:id` | Actualitza `title` (títol del joc), mou de plataforma (`platform`) o canvia `notes`; en editar `title`/`platform` repeteix la cerca de metadata |
 | DELETE | `/wishlist/items/:id` | Treu un element dels desitjos |
@@ -188,6 +188,32 @@ i a SQLite només se'n desa el hash SHA-256. No apareix en cap resposta JSON, UR
 `localStorage` ni log: el logger Pino té redactats `req.headers.cookie`,
 `req.headers.authorization` i `res.headers["set-cookie"]`. El client web antic que
 guardava `vgm.token` a `localStorage` el neteja en carregar.
+
+### Codis de títol (serials de disc / product code)
+
+Suport per codis com **`SLES-53044`** (Juiced, PS2 PAL), `SLUS-20872`, `SCES-00984`,
+`SLES_530.44` o variants `SLES-53044/P`. S'accepta en majúscules/minúscules, amb guions,
+espais, punts o guions baixos; es normalitza a `SLES53044` i es desa la forma visible
+`SLES-53044`.
+
+- **LaunchBox no els inclou**: el catàleg offline de LaunchBox té el joc (`Juiced`, PS2,
+  id 4860) però no el serial; només 18 noms alternatius tenen forma de serial. Per això
+  no n'hi ha prou amb LaunchBox.
+- **Font principal: Title Screen API** (`https://titlescreen.org/api/v1/lookup?serial=…`):
+  gratuïta, sense clau, JSON, basada en dades comunitàries (Redump/No-Intro/TOSEC…).
+  Retorna joc, plataforma, regió i any. S'usa només per a codis de títol i amb cache
+  local; el seu ús recomanat és no recórrer-la massivament.
+- **Cache global**: `title_codes` (codi normalitzat únic → joc, plataforma, regió, any,
+  font, raw) i `title_code_misses` (404 negatius amb TTL) per no repetir crides externes.
+  Un cop resolt, el joc s'enriqueix amb la cadena de metadata habitual (**LaunchBox →
+  IGDB**), per tant `SLES-53044` acaba amb portada, gèneres i font LaunchBox.
+- **Alta manual**: si el codi no existeix a Title Screen, es pot donar d'alta manualment
+  amb el títol i el serial; es desa a `title_codes` amb `source: "manual"` i el lookup
+  posterior ja el resol localment.
+- **Altres fonts explorades**: SerialStation (`api.serialstation.com/v1`, IDs/serials
+  PlayStation), PSX PAL Database (dataset obert CC BY 4.0 de variants PAL de PS1 amb
+  serial + EAN), Redump, PCSX2 Wiki i PSX DataCenter. Title Screen és la més pràctica
+  perquè és una API JSON sense clau i cobreix 62 plataformes.
 
 ## Estructura
 
@@ -218,6 +244,8 @@ packages/
   condició, notes)
 - `wishlist_items` (per usuari: joc, producte opcional, plataforma, notes; sense estat
   de propietat)
+- `title_codes` (codi de títol normalitzat → joc, plataforma, regió, font) i `title_code_misses`
+  (cache negativa de codis de títol)
 - `lookup_cache` (resultats positius i negatius per GTIN)
 - `external_accounts` (preparada per Steam/GOG/Epic/consola; encara sense OAuth)
 
@@ -234,6 +262,7 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 | `COOKIE_SECURE` | `1` si `NODE_ENV=production`, si no `0` | Força `Secure` a la cookie de sessió (cal HTTPS) |
 | `NEGATIVE_CACHE_TTL_DAYS` | `7` | TTL dels `not_found` |
 | `UPCITEMDB_ENABLED` | `1` | `0` per desactivar el proveïdor extern |
+| `TITLESCREEN_ENABLED` | `1` | `0` per desactivar la resolució de codis de títol amb Title Screen |
 | `BARCODE_REPORT_API_KEY` | — | Barcode Report v2 (opcional; 100 lookups/mes gratis) |
 | `VAULT_API_KEY` | — | Vault / games.directory (opcional; 6/min gratis) |
 | `EAN_SEARCH_TOKEN` | — | EAN-Search (opcional; de pagament) |
@@ -247,8 +276,10 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 
 - Pestanyes **Biblioteca**, **Desitjos** i **Compartir** a la barra superior (amb comptadors).
 - Biblioteca amb estadístiques (jocs, títols, físics, digitals), filtre i eliminació.
-- Afegir per **codi de barres**, per **nom** o manualment, tant a la biblioteca com a la
-  llista de desitjos.
+- Afegir per **codi de barres / codi de títol**, per **nom** o manualment, tant a la
+  biblioteca com a la llista de desitjos. El camp de codi accepta EAN/UPC o serials com
+  `SLES-53044` (`SLES53044`, `SLES-53044/P`…); la previsualització mostra el codi de
+  títol, la plataforma i la regió resolts, i la cerca per nom també admet serials.
   - Pestanya **Per nom**: cerca per títol (i plataforma opcional); resultats de LaunchBox
     offline primer i IGDB com a fallback; selecció del candidat, tria de plataforma
     (totes les del joc o la de LaunchBox), format/condició/notes i alta sense GTIN.
@@ -331,17 +362,18 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 
 ## Proves i verificació
 
-- `packages/providers`: 25 tests (normalització GTIN, dígit de control, inferència de
-  plataforma, neteja de títols, UPCitemdb, Barcode Report, Vault, EAN-Search, Barcode
-  Lookup i IGDB amb `fetch` mockejat).
+- `packages/providers`: 28 tests (normalització GTIN, dígit de control, inferència de
+  plataforma, neteja de títols, codis de títol/Title Screen, UPCitemdb, Barcode Report,
+  Vault, EAN-Search, Barcode Lookup i IGDB amb `fetch` mockejat).
 - `packages/launchbox`: 4 tests (importació XML→SQLite, noms alternatius, preferència de
   plataforma, Stripping d'edició, cerca parcial per prefix/subcadena, tria de portada per
   regió i DB absent).
-- `apps/api`: 25 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
+- `apps/api`: 27 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
   token, multi-usuari, cache-first, cache negativa, alta manual, prioritat LaunchBox →
   IGDB, fallback IGDB, IGDB caigut, cerca IGDB, cerca per nom amb prioritat/fallback,
   alta per metadata a biblioteca i desitjos, edició de títol amb recerca de metadata
-  LaunchBox/IGDB/Cap, desitjos agrupats/moguts/duplicats/convertits, compartició pública
+  LaunchBox/IGDB/Cap, lookup/cache/cerca/alta de codis de títol (SLES-53044) i alta
+  manual de serials, desitjos agrupats/moguts/duplicats/convertits, compartició pública
   i privadesa).
 - Verificat manualment: `pnpm launchbox:sync` (194.147 jocs / 72.542 àlies / 376.591
   portades), consultes reals de LaunchBox per als 5 codis seed, portades 200 al CDN,

@@ -44,6 +44,8 @@ const EMPTY_RAPID_COUNTS: RapidCounts = { pending: 0, added: 0, notFound: 0, err
 function sourceLabel(source: string): string {
   if (source === "launchbox") return "LaunchBox offline";
   if (source === "igdb") return "IGDB";
+  if (source === "title_code") return "Codi de títol";
+  if (source === "titlescreen") return "Title Screen";
   return source;
 }
 
@@ -478,16 +480,16 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           <form className="lookup-form" onSubmit={handleLookupSubmit}>
             <div className="field">
               <label className="label" htmlFor={`barcode-input-${mode}`}>
-                EAN / UPC
+                EAN / UPC / codi de títol
               </label>
               <div className="lookup-row">
                 <input
                   id={`barcode-input-${mode}`}
                   className="input mono"
-                  inputMode="numeric"
                   autoComplete="off"
+                  autoCapitalize="characters"
                   spellCheck={false}
-                  placeholder="Ex. 5021290092723"
+                  placeholder="Ex. 5021290092723 o SLES-53044"
                   value={code}
                   onChange={(event) => setCode(event.target.value)}
                   disabled={busy || scanning}
@@ -511,8 +513,9 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                 </button>
               </div>
               <p className="hint">
-                Accepta EAN-13, UPC-A, EAN-8 i GTIN-14. Primer es consulta el catàleg local
-                compartit; només si no hi és es crida al proveïdor extern.
+                Accepta EAN-13, UPC-A, EAN-8, GTIN-14 o codis de títol com SLES-53044 /
+                SLUS-20872. Primer es consulta el catàleg local compartit; només si no hi
+                és es crida al proveïdor extern.
               </p>
               <div className="scan-options">
                 <label className="check-inline">
@@ -892,7 +895,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                 {preview.cached ? "Trobat a la cau local" : "Obtingut d'un proveïdor extern"}
               </p>
               <h3 className="result-title">{preview.game.name}</h3>
-              {preview.product.title !== preview.game.name ? (
+              {preview.product && preview.product.title !== preview.game.name ? (
                 <p className="result-sub">{preview.product.title}</p>
               ) : null}
             </div>
@@ -907,18 +910,27 @@ export function AddGame({ mode = "library", onAdded }: Props) {
 
           <div className="badges result-meta">
             <span className="badge platform">
-              {preview.product.platform ?? "Plataforma desconeguda"}
+              {preview.product?.platform ??
+                preview.titleCode?.platform ??
+                "Plataforma desconeguda"}
             </span>
-            {preview.product.region ? (
-              <span className="badge subtle">{preview.product.region}</span>
+            {preview.product?.region ?? preview.titleCode?.region ? (
+              <span className="badge subtle">
+                {preview.product?.region ?? preview.titleCode?.region}
+              </span>
             ) : null}
-            {preview.product.edition ? (
+            {preview.product?.edition ? (
               <span className="badge subtle">{preview.product.edition}</span>
             ) : null}
-            <span className="badge subtle mono">{preview.product.code}</span>
+            <span className="badge subtle mono">
+              {preview.product?.code ?? preview.titleCode?.code ?? preview.code}
+            </span>
           </div>
           <p className="source-line">
-            Font: {preview.source} · GTIN {preview.gtin}
+            Font: {preview.source} ·{" "}
+            {preview.titleCode
+              ? `Codi de títol ${preview.titleCode.code}`
+              : `GTIN ${preview.gtin ?? ""}`}
           </p>
 
           <div className="form-grid">
@@ -1047,12 +1059,14 @@ export function AddGame({ mode = "library", onAdded }: Props) {
             </div>
             <div className="field">
               <label className="label" htmlFor="manual-code">
-                Codi EAN/UPC
+                Codi EAN/UPC o de títol
               </label>
               <input
                 id="manual-code"
                 className="input mono"
-                inputMode="numeric"
+                autoCapitalize="characters"
+                spellCheck={false}
+                placeholder="Opcional"
                 value={manual.code}
                 onChange={(event) => setManual({ ...manual, code: event.target.value })}
               />

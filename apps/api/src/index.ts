@@ -2,18 +2,24 @@ import type { FastifyRequest } from "fastify";
 import { openDatabase, seedCatalog } from "@vgm/db";
 import { buildApp } from "./app";
 import { config } from "./config";
-import { buildBarcodeProviders, buildMetadataProviders } from "./providers";
+import {
+  buildBarcodeProviders,
+  buildMetadataProviders,
+  buildTitleCodeProvider,
+} from "./providers";
 
 const { db, sqlite } = openDatabase(config.databasePath);
 seedCatalog(db);
 
 const providers = buildBarcodeProviders();
 const metadataProviders = buildMetadataProviders();
+const titleCodeProvider = buildTitleCodeProvider();
 
 const app = buildApp({
   db,
   providers,
   metadataProviders,
+  titleCodeProvider,
   logger: {
     level: "info",
     redact: {
@@ -59,6 +65,7 @@ try {
       database: config.databasePath,
       barcodeProviders: providers.map((provider) => provider.name),
       metadataProviders: metadataProviders.map((provider) => provider.name),
+      titleCodeProvider: titleCodeProvider?.name ?? null,
     },
     "API a punt",
   );

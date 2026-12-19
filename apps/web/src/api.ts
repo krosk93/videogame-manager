@@ -121,23 +121,37 @@ export interface GameMetadataCandidate {
   esrb?: string | null;
 }
 
+export interface TitleCodeInfo {
+  code: string;
+  normalizedCode: string;
+  platform: string | null;
+  region: string | null;
+  releaseYear: number | null;
+  source: string;
+  gameId: string;
+}
+
 export interface LookupSuccess {
   found: true;
+  kind: "barcode" | "title_code";
   code: string;
-  gtin: string;
+  normalizedCode?: string | null;
+  gtin: string | null;
   format: string;
   cached: boolean;
   source: string;
   confidence: number;
   verified: boolean;
-  product: Product;
+  product: Product | null;
   game: Game;
+  titleCode: TitleCodeInfo | null;
 }
 
 export interface LookupNotFound {
   found: false;
+  kind?: "barcode" | "title_code";
   code: string;
-  gtin: string;
+  gtin: string | null;
   format: string;
   cached: boolean;
 }
@@ -266,8 +280,9 @@ export const api = {
         const data = error.data;
         return {
           found: false,
+          kind: data.kind === "title_code" ? "title_code" : "barcode",
           code: typeof data.code === "string" ? data.code : code,
-          gtin: typeof data.gtin === "string" ? data.gtin : "",
+          gtin: typeof data.gtin === "string" ? data.gtin : null,
           format: typeof data.format === "string" ? data.format : "",
           cached: Boolean(data.cached),
         };
