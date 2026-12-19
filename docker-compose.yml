@@ -34,6 +34,10 @@ services:
       IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET:-}
     volumes:
       - app-data:/data
+    ports:
+      # Publish the API on loopback so the host reverse proxy can route
+      # /api/* -> http://127.0.0.1:3001/* (stripping the /api prefix).
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-3001}:3001"
     expose:
       - "3001"
     healthcheck:
@@ -42,7 +46,7 @@ services:
           "CMD",
           "node",
           "-e",
-          "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 15s
       timeout: 5s
@@ -62,14 +66,12 @@ services:
       context: .
       dockerfile: apps/web/Dockerfile
     restart: unless-stopped
-    depends_on:
-      api:
-        condition: service_healthy
     environment:
-      # Empty (default) = same-origin "/api" via this container's nginx proxy.
-      # For a separate API origin (e.g. https://api.example.com), set API_BASE_URL
-      # in .env and route that host's /api to the web container too.
-      API_BASE_URL: ${API_BASE_URL:-}
+      # Public path where the external reverse proxy exposes the API.
+      # Default "/api": the proxy maps /api/* -> http://127.0.0.1:3001/* (strips /api).
+      # Can be a relative path (/api) or an absolute URL (https://api.example.com/api).
+      # Use "/" to call the API at the origin root.
+      API_BASE_URL: ${API_BASE_URL:-/api}
     ports:
       - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
     healthcheck:

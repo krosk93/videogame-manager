@@ -185,7 +185,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   if (!response.ok) {
-    if (response.status === 401 && !path.startsWith("/api/auth/")) {
+    if (response.status === 401 && !path.startsWith("/auth/")) {
       window.dispatchEvent(new Event("vgm:unauthorized"));
     }
     const message =
@@ -218,30 +218,30 @@ export interface AddManualInput {
 
 export const api = {
   register(input: { email: string; password: string; name?: string }) {
-    return request<{ user: User }>("/api/auth/register", {
+    return request<{ user: User }>("/auth/register", {
       method: "POST",
       body: JSON.stringify(input),
     });
   },
 
   login(input: { email: string; password: string }) {
-    return request<{ user: User }>("/api/auth/login", {
+    return request<{ user: User }>("/auth/login", {
       method: "POST",
       body: JSON.stringify(input),
     });
   },
 
   me() {
-    return request<{ user: User }>("/api/auth/me");
+    return request<{ user: User }>("/auth/me");
   },
 
   logout() {
-    return request<{ ok: true }>("/api/auth/logout", { method: "POST" });
+    return request<{ ok: true }>("/auth/logout", { method: "POST" });
   },
 
   async lookup(code: string): Promise<LookupResult> {
     try {
-      return await request<LookupSuccess>(`/api/lookup/${encodeURIComponent(code)}`);
+      return await request<LookupSuccess>(`/lookup/${encodeURIComponent(code)}`);
     } catch (error) {
       if (
         error instanceof ApiError &&
@@ -263,35 +263,35 @@ export const api = {
   },
 
   listLibrary() {
-    return request<{ items: LibraryItem[] }>("/api/library");
+    return request<{ items: LibraryItem[] }>("/library");
   },
 
   addByCode(input: AddByCodeInput) {
-    return request<{ item: LibraryItem }>("/api/library/items", {
+    return request<{ item: LibraryItem }>("/library/items", {
       method: "POST",
       body: JSON.stringify(input),
     });
   },
 
   addManual(input: AddManualInput) {
-    return request<{ item: LibraryItem }>("/api/library/items/manual", {
+    return request<{ item: LibraryItem }>("/library/items/manual", {
       method: "POST",
       body: JSON.stringify(input),
     });
   },
 
   deleteItem(id: string) {
-    return request<{ ok: true }>(`/api/library/items/${encodeURIComponent(id)}`, {
+    return request<{ ok: true }>(`/library/items/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
   },
 
   listWishlist() {
-    return request<WishlistResponse>("/api/wishlist");
+    return request<WishlistResponse>("/wishlist");
   },
 
   addWishlistByCode(input: { code: string; platform?: string; notes?: string }) {
-    return request<{ item: WishlistItem }>("/api/wishlist/items", {
+    return request<{ item: WishlistItem }>("/wishlist/items", {
       method: "POST",
       body: JSON.stringify(input),
     });
@@ -303,21 +303,21 @@ export const api = {
     platform?: string;
     notes?: string;
   }) {
-    return request<{ item: WishlistItem }>("/api/wishlist/items/manual", {
+    return request<{ item: WishlistItem }>("/wishlist/items/manual", {
       method: "POST",
       body: JSON.stringify(input),
     });
   },
 
   updateWishlistItem(id: string, input: { platform?: string; notes?: string | null }) {
-    return request<{ item: WishlistItem }>(`/api/wishlist/items/${encodeURIComponent(id)}`, {
+    return request<{ item: WishlistItem }>(`/wishlist/items/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(input),
     });
   },
 
   deleteWishlistItem(id: string) {
-    return request<{ ok: true }>(`/api/wishlist/items/${encodeURIComponent(id)}`, {
+    return request<{ ok: true }>(`/wishlist/items/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
   },
@@ -327,7 +327,7 @@ export const api = {
     input: { ownership?: Ownership; condition?: string; notes?: string } = {},
   ) {
     return request<{ item: LibraryItem }>(
-      `/api/wishlist/items/${encodeURIComponent(id)}/acquire`,
+      `/wishlist/items/${encodeURIComponent(id)}/acquire`,
       {
         method: "POST",
         body: JSON.stringify(input),
@@ -336,17 +336,17 @@ export const api = {
   },
 
   getShare() {
-    return request<ShareSettings>("/api/share");
+    return request<ShareSettings>("/share");
   },
 
   updateShare(input: { public: boolean; slug?: string }) {
-    return request<ShareSettings>("/api/share", {
+    return request<ShareSettings>("/share", {
       method: "PUT",
       body: JSON.stringify(input),
     });
   },
 
   publicLibrary(slug: string) {
-    return request<PublicLibrary>(`/api/public/libraries/${encodeURIComponent(slug)}`);
+    return request<PublicLibrary>(`/public/libraries/${encodeURIComponent(slug)}`);
   },
 };

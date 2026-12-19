@@ -82,7 +82,7 @@ function sessionCookie(res: { cookies: Array<{ name: string; value: string }> })
 async function register(app: FastifyInstance, email = "alice@example.com") {
   const res = await app.inject({
     method: "POST",
-    url: "/api/auth/register",
+    url: "/auth/register",
     payload: { email, password: "password123", name: "Alice" },
   });
   expect(res.statusCode).toBe(201);
@@ -121,13 +121,13 @@ describe("API", () => {
       const { token, user } = await register(app);
       expect(user.email).toBe("alice@example.com");
 
-      const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: auth(token) });
+      const me = await app.inject({ method: "GET", url: "/auth/me", headers: auth(token) });
       expect(me.statusCode).toBe(200);
       expect(me.json().user.email).toBe("alice@example.com");
 
       const login = await app.inject({
         method: "POST",
-        url: "/api/auth/login",
+        url: "/auth/login",
         payload: { email: "alice@example.com", password: "password123" },
       });
       expect(login.statusCode).toBe(200);
@@ -135,20 +135,20 @@ describe("API", () => {
       expect(login.json().user.email).toBe("alice@example.com");
       const loginMe = await app.inject({
         method: "GET",
-        url: "/api/auth/me",
+        url: "/auth/me",
         headers: auth(sessionCookie(login)),
       });
       expect(loginMe.statusCode).toBe(200);
 
       const logout = await app.inject({
         method: "POST",
-        url: "/api/auth/logout",
+        url: "/auth/logout",
         headers: auth(sessionCookie(login)),
       });
       expect(logout.statusCode).toBe(200);
       const afterLogout = await app.inject({
         method: "GET",
-        url: "/api/auth/me",
+        url: "/auth/me",
         headers: auth(sessionCookie(login)),
       });
       expect(afterLogout.statusCode).toBe(401);
@@ -157,33 +157,33 @@ describe("API", () => {
       const rawToken = token.split("=")[1] ?? "";
       const bearer = await app.inject({
         method: "GET",
-        url: "/api/auth/me",
+        url: "/auth/me",
         headers: { authorization: `Bearer ${rawToken}` },
       });
       expect(bearer.statusCode).toBe(401);
       const queryToken = await app.inject({
         method: "GET",
-        url: `/api/auth/me?token=${encodeURIComponent(rawToken)}`,
+        url: `/auth/me?token=${encodeURIComponent(rawToken)}`,
       });
       expect(queryToken.statusCode).toBe(401);
 
       const wrong = await app.inject({
         method: "POST",
-        url: "/api/auth/login",
+        url: "/auth/login",
         payload: { email: "alice@example.com", password: "incorrecta" },
       });
       expect(wrong.statusCode).toBe(401);
 
       const duplicate = await app.inject({
         method: "POST",
-        url: "/api/auth/register",
+        url: "/auth/register",
         payload: { email: "alice@example.com", password: "password123" },
       });
       expect(duplicate.statusCode).toBe(409);
     });
 
     it("rejects unauthenticated library access", async () => {
-      const res = await ctx.app.inject({ method: "GET", url: "/api/library" });
+      const res = await ctx.app.inject({ method: "GET", url: "/library" });
       expect(res.statusCode).toBe(401);
     });
   });
@@ -204,7 +204,7 @@ describe("API", () => {
       for (const [code, meta] of Object.entries(expected)) {
         const res = await app.inject({
           method: "GET",
-          url: `/api/lookup/${code}`,
+          url: `/lookup/${code}`,
           headers: auth(token),
         });
         expect(res.statusCode, code).toBe(200);
@@ -233,7 +233,7 @@ describe("API", () => {
 
       const first = await app.inject({
         method: "GET",
-        url: "/api/lookup/5901234123457",
+        url: "/lookup/5901234123457",
         headers: auth(token),
       });
       expect(first.statusCode).toBe(200);
@@ -248,7 +248,7 @@ describe("API", () => {
 
       const second = await app.inject({
         method: "GET",
-        url: "/api/lookup/5901234123457",
+        url: "/lookup/5901234123457",
         headers: auth(token),
       });
       expect(second.statusCode).toBe(200);
@@ -259,7 +259,7 @@ describe("API", () => {
       const bob = await register(app, "bob@example.com");
       const third = await app.inject({
         method: "GET",
-        url: "/api/lookup/5901234123457",
+        url: "/lookup/5901234123457",
         headers: auth(bob.token),
       });
       expect(third.statusCode).toBe(200);
@@ -274,7 +274,7 @@ describe("API", () => {
 
       const first = await app.inject({
         method: "GET",
-        url: "/api/lookup/4006381333931",
+        url: "/lookup/4006381333931",
         headers: auth(token),
       });
       expect(first.statusCode).toBe(404);
@@ -287,7 +287,7 @@ describe("API", () => {
 
       const second = await app.inject({
         method: "GET",
-        url: "/api/lookup/4006381333931",
+        url: "/lookup/4006381333931",
         headers: auth(token),
       });
       expect(second.statusCode).toBe(404);
@@ -296,7 +296,7 @@ describe("API", () => {
 
       const manual = await app.inject({
         method: "POST",
-        url: "/api/library/items/manual",
+        url: "/library/items/manual",
         headers: auth(token),
         payload: {
           title: "Manual Override",
@@ -315,7 +315,7 @@ describe("API", () => {
 
       const after = await app.inject({
         method: "GET",
-        url: "/api/lookup/4006381333931",
+        url: "/lookup/4006381333931",
         headers: auth(token),
       });
       expect(after.statusCode).toBe(200);
@@ -333,7 +333,7 @@ describe("API", () => {
 
       const down = await app.inject({
         method: "GET",
-        url: "/api/lookup/5901234123464",
+        url: "/lookup/5901234123464",
         headers: auth(token),
       });
       expect(down.statusCode).toBe(503);
@@ -344,7 +344,7 @@ describe("API", () => {
       provider.result = { title: "Recovered", platform: "PC", source: "fake", confidence: 50 };
       const recovered = await app.inject({
         method: "GET",
-        url: "/api/lookup/5901234123464",
+        url: "/lookup/5901234123464",
         headers: auth(token),
       });
       expect(recovered.statusCode).toBe(200);
@@ -357,7 +357,7 @@ describe("API", () => {
       const { token } = await register(app);
       const res = await app.inject({
         method: "GET",
-        url: "/api/lookup/5021290092724",
+        url: "/lookup/5021290092724",
         headers: auth(token),
       });
       expect(res.statusCode).toBe(400);
@@ -387,7 +387,7 @@ describe("API", () => {
         const { token } = await register(local.app);
         const first = await local.app.inject({
           method: "GET",
-          url: "/api/lookup/5030917245886",
+          url: "/lookup/5030917245886",
           headers: auth(token),
         });
         expect(first.statusCode).toBe(200);
@@ -404,7 +404,7 @@ describe("API", () => {
 
         const second = await local.app.inject({
           method: "GET",
-          url: "/api/lookup/5030917245886",
+          url: "/lookup/5030917245886",
           headers: auth(token),
         });
         expect(second.statusCode).toBe(200);
@@ -432,7 +432,7 @@ describe("API", () => {
         const { token } = await register(local.app);
         const added = await local.app.inject({
           method: "POST",
-          url: "/api/library/items/manual",
+          url: "/library/items/manual",
           headers: auth(token),
           payload: { title: "Manual Game", platform: "PC", ownership: "digital" },
         });
@@ -447,7 +447,7 @@ describe("API", () => {
 
         const search = await local.app.inject({
           method: "GET",
-          url: "/api/igdb/search?q=Manual%20Game",
+          url: "/igdb/search?q=Manual%20Game",
           headers: auth(token),
         });
         expect(search.statusCode).toBe(200);
@@ -457,7 +457,7 @@ describe("API", () => {
 
         const unauthorized = await local.app.inject({
           method: "GET",
-          url: "/api/igdb/search?q=Manual",
+          url: "/igdb/search?q=Manual",
         });
         expect(unauthorized.statusCode).toBe(401);
       } finally {
@@ -474,7 +474,7 @@ describe("API", () => {
         const { token } = await register(local.app);
         const first = await local.app.inject({
           method: "GET",
-          url: "/api/lookup/5021290092723",
+          url: "/lookup/5021290092723",
           headers: auth(token),
         });
         expect(first.statusCode).toBe(200);
@@ -487,7 +487,7 @@ describe("API", () => {
 
         const second = await local.app.inject({
           method: "GET",
-          url: "/api/lookup/5021290092723",
+          url: "/lookup/5021290092723",
           headers: auth(token),
         });
         expect(second.statusCode).toBe(200);
@@ -522,7 +522,7 @@ describe("API", () => {
         const { token } = await register(local.app);
         const first = await local.app.inject({
           method: "GET",
-          url: "/api/lookup/5030917245886",
+          url: "/lookup/5030917245886",
           headers: auth(token),
         });
         expect(first.statusCode).toBe(200);
@@ -542,7 +542,7 @@ describe("API", () => {
 
         const second = await local.app.inject({
           method: "GET",
-          url: "/api/lookup/5030917245886",
+          url: "/lookup/5030917245886",
           headers: auth(token),
         });
         expect(second.statusCode).toBe(200);
@@ -564,7 +564,7 @@ describe("API", () => {
         const { token } = await register(local.app);
         const first = await local.app.inject({
           method: "GET",
-          url: "/api/lookup/5030917245886",
+          url: "/lookup/5030917245886",
           headers: auth(token),
         });
         expect(first.statusCode).toBe(200);
@@ -579,7 +579,7 @@ describe("API", () => {
 
         const second = await local.app.inject({
           method: "GET",
-          url: "/api/lookup/5030917245886",
+          url: "/lookup/5030917245886",
           headers: auth(token),
         });
         expect(second.statusCode).toBe(200);
@@ -595,7 +595,7 @@ describe("API", () => {
       const { token } = await register(ctx.app);
       const res = await ctx.app.inject({
         method: "GET",
-        url: "/api/igdb/search?q=test",
+        url: "/igdb/search?q=test",
         headers: auth(token),
       });
       expect(res.statusCode).toBe(503);
@@ -610,7 +610,7 @@ describe("API", () => {
 
       const added = await app.inject({
         method: "POST",
-        url: "/api/library/items",
+        url: "/library/items",
         headers: auth(alice.token),
         payload: {
           code: "5030917245886",
@@ -633,7 +633,7 @@ describe("API", () => {
 
       const aliceLibrary = await app.inject({
         method: "GET",
-        url: "/api/library",
+        url: "/library",
         headers: auth(alice.token),
       });
       expect(aliceLibrary.statusCode).toBe(200);
@@ -642,7 +642,7 @@ describe("API", () => {
       const bob = await register(app, "bob@example.com");
       const bobLibrary = await app.inject({
         method: "GET",
-        url: "/api/library",
+        url: "/library",
         headers: auth(bob.token),
       });
       expect(bobLibrary.statusCode).toBe(200);
@@ -650,14 +650,14 @@ describe("API", () => {
 
       const forbiddenDelete = await app.inject({
         method: "DELETE",
-        url: `/api/library/items/${item.id}`,
+        url: `/library/items/${item.id}`,
         headers: auth(bob.token),
       });
       expect(forbiddenDelete.statusCode).toBe(404);
 
       const patched = await app.inject({
         method: "PATCH",
-        url: `/api/library/items/${item.id}`,
+        url: `/library/items/${item.id}`,
         headers: auth(alice.token),
         payload: { notes: "Comprat a GAME", ownership: "physical", status: "playing" },
       });
@@ -669,14 +669,14 @@ describe("API", () => {
 
       const deleted = await app.inject({
         method: "DELETE",
-        url: `/api/library/items/${item.id}`,
+        url: `/library/items/${item.id}`,
         headers: auth(alice.token),
       });
       expect(deleted.statusCode).toBe(200);
 
       const empty = await app.inject({
         method: "GET",
-        url: "/api/library",
+        url: "/library",
         headers: auth(alice.token),
       });
       expect(empty.json().items).toHaveLength(0);
@@ -688,7 +688,7 @@ describe("API", () => {
 
       const res = await app.inject({
         method: "POST",
-        url: "/api/library/items/manual",
+        url: "/library/items/manual",
         headers: auth(token),
         payload: {
           title: "Digital Only",
@@ -713,7 +713,7 @@ describe("API", () => {
 
       const badOwnership = await app.inject({
         method: "POST",
-        url: "/api/library/items/manual",
+        url: "/library/items/manual",
         headers: auth(token),
         payload: { title: "X", ownership: "rented" },
       });
@@ -721,7 +721,7 @@ describe("API", () => {
 
       const missingTitle = await app.inject({
         method: "POST",
-        url: "/api/library/items/manual",
+        url: "/library/items/manual",
         headers: auth(token),
         payload: { title: "   " },
       });
@@ -736,7 +736,7 @@ describe("API", () => {
 
       const added = await app.inject({
         method: "POST",
-        url: "/api/wishlist/items",
+        url: "/wishlist/items",
         headers: auth(token),
         payload: { code: "5030917245886", notes: "Esperant oferta" },
       });
@@ -752,7 +752,7 @@ describe("API", () => {
 
       const duplicate = await app.inject({
         method: "POST",
-        url: "/api/wishlist/items",
+        url: "/wishlist/items",
         headers: auth(token),
         payload: { code: "5030917245886" },
       });
@@ -761,14 +761,14 @@ describe("API", () => {
 
       const manual = await app.inject({
         method: "POST",
-        url: "/api/wishlist/items/manual",
+        url: "/wishlist/items/manual",
         headers: auth(token),
         payload: { title: "Half-Life 3", platform: "PC", notes: "Alguna vegada" },
       });
       expect(manual.statusCode).toBe(201);
       expect(manual.json().item).toMatchObject({ platform: "PC", product: null });
 
-      const list = await app.inject({ method: "GET", url: "/api/wishlist", headers: auth(token) });
+      const list = await app.inject({ method: "GET", url: "/wishlist", headers: auth(token) });
       expect(list.statusCode).toBe(200);
       const body = list.json();
       expect(body.items).toHaveLength(2);
@@ -780,7 +780,7 @@ describe("API", () => {
 
       const filtered = await app.inject({
         method: "GET",
-        url: "/api/wishlist?platform=Xbox%20One",
+        url: "/wishlist?platform=Xbox%20One",
         headers: auth(token),
       });
       expect(filtered.json().items).toHaveLength(1);
@@ -788,7 +788,7 @@ describe("API", () => {
 
       const moved = await app.inject({
         method: "PATCH",
-        url: `/api/wishlist/items/${wish.id}`,
+        url: `/wishlist/items/${wish.id}`,
         headers: auth(token),
         payload: { platform: "PC" },
       });
@@ -797,7 +797,7 @@ describe("API", () => {
 
       const acquired = await app.inject({
         method: "POST",
-        url: `/api/wishlist/items/${wish.id}/acquire`,
+        url: `/wishlist/items/${wish.id}/acquire`,
         headers: auth(token),
         payload: { ownership: "digital", condition: "Nou", notes: "Comprat en oferta" },
       });
@@ -810,12 +810,12 @@ describe("API", () => {
         game: { name: "Call of Duty: Black Ops 4" },
       });
 
-      const after = await app.inject({ method: "GET", url: "/api/wishlist", headers: auth(token) });
+      const after = await app.inject({ method: "GET", url: "/wishlist", headers: auth(token) });
       expect(after.json().items).toHaveLength(1);
       expect(after.json().items[0].game.name).toBe("Half-Life 3");
       expect(after.json().groups).toHaveLength(1);
 
-      const library = await app.inject({ method: "GET", url: "/api/library", headers: auth(token) });
+      const library = await app.inject({ method: "GET", url: "/library", headers: auth(token) });
       expect(library.json().items).toHaveLength(1);
       expect(library.json().items[0].game.name).toBe("Call of Duty: Black Ops 4");
     });
@@ -827,7 +827,7 @@ describe("API", () => {
 
       const owned = await app.inject({
         method: "POST",
-        url: "/api/library/items",
+        url: "/library/items",
         headers: auth(alice.token),
         payload: { code: "5021290092723" },
       });
@@ -835,7 +835,7 @@ describe("API", () => {
 
       const wishOwned = await app.inject({
         method: "POST",
-        url: "/api/wishlist/items",
+        url: "/wishlist/items",
         headers: auth(alice.token),
         payload: { code: "5021290092723" },
       });
@@ -844,20 +844,20 @@ describe("API", () => {
 
       const bobWish = await app.inject({
         method: "POST",
-        url: "/api/wishlist/items",
+        url: "/wishlist/items",
         headers: auth(bob.token),
         payload: { code: "5021290092723" },
       });
       expect(bobWish.statusCode).toBe(201);
 
-      const aliceList = await app.inject({ method: "GET", url: "/api/wishlist", headers: auth(alice.token) });
+      const aliceList = await app.inject({ method: "GET", url: "/wishlist", headers: auth(alice.token) });
       expect(aliceList.json().items).toHaveLength(0);
-      const bobList = await app.inject({ method: "GET", url: "/api/wishlist", headers: auth(bob.token) });
+      const bobList = await app.inject({ method: "GET", url: "/wishlist", headers: auth(bob.token) });
       expect(bobList.json().items).toHaveLength(1);
 
       const del = await app.inject({
         method: "DELETE",
-        url: `/api/wishlist/items/${bobWish.json().item.id}`,
+        url: `/wishlist/items/${bobWish.json().item.id}`,
         headers: auth(alice.token),
       });
       expect(del.statusCode).toBe(404);
@@ -869,7 +869,7 @@ describe("API", () => {
 
       const missing = await app.inject({
         method: "POST",
-        url: "/api/wishlist/items/manual",
+        url: "/wishlist/items/manual",
         headers: auth(token),
         payload: { platform: "PC" },
       });
@@ -877,7 +877,7 @@ describe("API", () => {
 
       const added = await app.inject({
         method: "POST",
-        url: "/api/wishlist/items/manual",
+        url: "/wishlist/items/manual",
         headers: auth(token),
         payload: { title: "Wish Game", platform: "Nintendo Switch", notes: "Regal" },
       });
@@ -886,7 +886,7 @@ describe("API", () => {
 
       const noChanges = await app.inject({
         method: "PATCH",
-        url: `/api/wishlist/items/${id}`,
+        url: `/wishlist/items/${id}`,
         headers: auth(token),
         payload: {},
       });
@@ -894,11 +894,11 @@ describe("API", () => {
 
       const del = await app.inject({
         method: "DELETE",
-        url: `/api/wishlist/items/${id}`,
+        url: `/wishlist/items/${id}`,
         headers: auth(token),
       });
       expect(del.statusCode).toBe(200);
-      const list = await app.inject({ method: "GET", url: "/api/wishlist", headers: auth(token) });
+      const list = await app.inject({ method: "GET", url: "/wishlist", headers: auth(token) });
       expect(list.json().items).toHaveLength(0);
     });
   });
@@ -908,26 +908,26 @@ describe("API", () => {
       const { app } = ctx;
       const alice = await register(app, "alice@example.com");
 
-      const initial = await app.inject({ method: "GET", url: "/api/share", headers: auth(alice.token) });
+      const initial = await app.inject({ method: "GET", url: "/share", headers: auth(alice.token) });
       expect(initial.json()).toEqual({ public: false, slug: null });
 
       await app.inject({
         method: "POST",
-        url: "/api/library/items",
+        url: "/library/items",
         headers: auth(alice.token),
         payload: { code: "5030917245886", notes: "Nota privada", condition: "Molt bo" },
       });
 
       const enabled = await app.inject({
         method: "PUT",
-        url: "/api/share",
+        url: "/share",
         headers: auth(alice.token),
         payload: { public: true, slug: "alice-games" },
       });
       expect(enabled.statusCode).toBe(200);
       expect(enabled.json()).toEqual({ public: true, slug: "alice-games" });
 
-      const pub = await app.inject({ method: "GET", url: "/api/public/libraries/alice-games" });
+      const pub = await app.inject({ method: "GET", url: "/public/libraries/alice-games" });
       expect(pub.statusCode).toBe(200);
       const body = pub.json();
       expect(body).toMatchObject({ owner: { name: "Alice" }, slug: "alice-games" });
@@ -945,7 +945,7 @@ describe("API", () => {
       const bob = await register(app, "bob@example.com");
       const taken = await app.inject({
         method: "PUT",
-        url: "/api/share",
+        url: "/share",
         headers: auth(bob.token),
         payload: { public: true, slug: "alice-games" },
       });
@@ -954,7 +954,7 @@ describe("API", () => {
 
       const invalid = await app.inject({
         method: "PUT",
-        url: "/api/share",
+        url: "/share",
         headers: auth(alice.token),
         payload: { public: true, slug: "A!" },
       });
@@ -962,26 +962,26 @@ describe("API", () => {
 
       const disabled = await app.inject({
         method: "PUT",
-        url: "/api/share",
+        url: "/share",
         headers: auth(alice.token),
         payload: { public: false },
       });
       expect(disabled.json()).toEqual({ public: false, slug: "alice-games" });
-      const hidden = await app.inject({ method: "GET", url: "/api/public/libraries/alice-games" });
+      const hidden = await app.inject({ method: "GET", url: "/public/libraries/alice-games" });
       expect(hidden.statusCode).toBe(404);
-      const unknown = await app.inject({ method: "GET", url: "/api/public/libraries/does-not-exist" });
+      const unknown = await app.inject({ method: "GET", url: "/public/libraries/does-not-exist" });
       expect(unknown.statusCode).toBe(404);
     });
 
     it("auto-generates a slug when enabling without one and requires auth", async () => {
       const { app } = ctx;
-      const unauth = await app.inject({ method: "GET", url: "/api/share" });
+      const unauth = await app.inject({ method: "GET", url: "/share" });
       expect(unauth.statusCode).toBe(401);
 
       const alice = await register(app, "alice@example.com");
       const enabled = await app.inject({
         method: "PUT",
-        url: "/api/share",
+        url: "/share",
         headers: auth(alice.token),
         payload: { public: true },
       });
@@ -991,7 +991,7 @@ describe("API", () => {
 
       const pub = await app.inject({
         method: "GET",
-        url: `/api/public/libraries/${enabled.json().slug}`,
+        url: `/public/libraries/${enabled.json().slug}`,
       });
       expect(pub.statusCode).toBe(200);
       expect(pub.json().items).toEqual([]);

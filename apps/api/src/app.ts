@@ -404,13 +404,13 @@ export function buildApp(options: BuildAppOptions) {
     return Boolean(existing && existing.id !== exceptUserId);
   }
 
-  app.get("/api/health", async () => ({ ok: true }));
+  app.get("/health", async () => ({ ok: true }));
 
   // ---------------------------------------------------------------------------
   // Auth
   // ---------------------------------------------------------------------------
 
-  app.post<{ Body: Record<string, unknown> }>("/api/auth/register", async (request, reply) => {
+  app.post<{ Body: Record<string, unknown> }>("/auth/register", async (request, reply) => {
     const body = request.body ?? {};
     const email = (asText(body.email, 254) ?? "").toLowerCase();
     const password = typeof body.password === "string" ? body.password : "";
@@ -446,7 +446,7 @@ export function buildApp(options: BuildAppOptions) {
     return reply.code(201).send({ user: publicUser(user) });
   });
 
-  app.post<{ Body: Record<string, unknown> }>("/api/auth/login", async (request, reply) => {
+  app.post<{ Body: Record<string, unknown> }>("/auth/login", async (request, reply) => {
     const body = request.body ?? {};
     const email = (asText(body.email, 254) ?? "").toLowerCase();
     const password = typeof body.password === "string" ? body.password : "";
@@ -463,14 +463,14 @@ export function buildApp(options: BuildAppOptions) {
     return { user: publicUser(user) };
   });
 
-  app.post("/api/auth/logout", { preHandler: requireUser }, async (request, reply) => {
+  app.post("/auth/logout", { preHandler: requireUser }, async (request, reply) => {
     const token = getSessionToken(request);
     if (token) db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token))).run();
     clearSessionCookie(reply, cookieSecure);
     return { ok: true };
   });
 
-  app.get("/api/auth/me", { preHandler: requireUser }, async (request) => {
+  app.get("/auth/me", { preHandler: requireUser }, async (request) => {
     return { user: publicUser(request.user!) };
   });
 
@@ -479,7 +479,7 @@ export function buildApp(options: BuildAppOptions) {
   // ---------------------------------------------------------------------------
 
   app.get<{ Params: { code: string } }>(
-    "/api/lookup/:code",
+    "/lookup/:code",
     { preHandler: requireUser },
     async (request, reply) => {
       try {
@@ -503,7 +503,7 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   app.get<{ Querystring: { q?: string } }>(
-    "/api/igdb/search",
+    "/igdb/search",
     { preHandler: requireUser },
     async (request, reply) => {
       const igdbProvider = options.metadataProviders?.find((provider) => provider.name === "igdb");
@@ -535,7 +535,7 @@ export function buildApp(options: BuildAppOptions) {
   // Library (per user)
   // ---------------------------------------------------------------------------
 
-  app.get("/api/library", { preHandler: requireUser }, async (request) => {
+  app.get("/library", { preHandler: requireUser }, async (request) => {
     const rows = db
       .select({ item: libraryItems, game: games, product: products })
       .from(libraryItems)
@@ -549,7 +549,7 @@ export function buildApp(options: BuildAppOptions) {
   });
 
   app.post<{ Body: Record<string, unknown> }>(
-    "/api/library/items",
+    "/library/items",
     { preHandler: requireUser },
     async (request, reply) => {
       const body = request.body ?? {};
@@ -615,7 +615,7 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   app.post<{ Body: Record<string, unknown> }>(
-    "/api/library/items/manual",
+    "/library/items/manual",
     { preHandler: requireUser },
     async (request, reply) => {
       const body = request.body ?? {};
@@ -675,7 +675,7 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>(
-    "/api/library/items/:id",
+    "/library/items/:id",
     { preHandler: requireUser },
     async (request, reply) => {
       const existing = db
@@ -750,7 +750,7 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   app.delete<{ Params: { id: string } }>(
-    "/api/library/items/:id",
+    "/library/items/:id",
     { preHandler: requireUser },
     async (request, reply) => {
       const result = db
@@ -771,7 +771,7 @@ export function buildApp(options: BuildAppOptions) {
   // ---------------------------------------------------------------------------
 
   app.get<{ Querystring: { platform?: string } }>(
-    "/api/wishlist",
+    "/wishlist",
     { preHandler: requireUser },
     async (request) => {
       const platformFilter = asText(request.query?.platform, 80);
@@ -785,7 +785,7 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   app.post<{ Body: Record<string, unknown> }>(
-    "/api/wishlist/items",
+    "/wishlist/items",
     { preHandler: requireUser },
     async (request, reply) => {
       const body = request.body ?? {};
@@ -829,7 +829,7 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   app.post<{ Body: Record<string, unknown> }>(
-    "/api/wishlist/items/manual",
+    "/wishlist/items/manual",
     { preHandler: requireUser },
     async (request, reply) => {
       const body = request.body ?? {};
@@ -867,7 +867,7 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>(
-    "/api/wishlist/items/:id",
+    "/wishlist/items/:id",
     { preHandler: requireUser },
     async (request, reply) => {
       const existing = loadWishlistItem(request.user!.id, request.params.id);
@@ -904,7 +904,7 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   app.delete<{ Params: { id: string } }>(
-    "/api/wishlist/items/:id",
+    "/wishlist/items/:id",
     { preHandler: requireUser },
     async (request, reply) => {
       const result = db
@@ -921,7 +921,7 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   app.post<{ Params: { id: string }; Body: Record<string, unknown> }>(
-    "/api/wishlist/items/:id/acquire",
+    "/wishlist/items/:id/acquire",
     { preHandler: requireUser },
     async (request, reply) => {
       const existing = loadWishlistItem(request.user!.id, request.params.id);
@@ -972,13 +972,13 @@ export function buildApp(options: BuildAppOptions) {
   // Public library sharing
   // ---------------------------------------------------------------------------
 
-  app.get("/api/share", { preHandler: requireUser }, async (request) => {
+  app.get("/share", { preHandler: requireUser }, async (request) => {
     const user = request.user!;
     return { public: user.libraryPublic, slug: user.shareSlug };
   });
 
   app.put<{ Body: Record<string, unknown> }>(
-    "/api/share",
+    "/share",
     { preHandler: requireUser },
     async (request, reply) => {
       const body = request.body ?? {};
@@ -1039,7 +1039,7 @@ export function buildApp(options: BuildAppOptions) {
   );
 
   app.get<{ Params: { slug: string } }>(
-    "/api/public/libraries/:slug",
+    "/public/libraries/:slug",
     async (request, reply) => {
       const slug = request.params.slug.trim().toLowerCase();
       const owner = db
