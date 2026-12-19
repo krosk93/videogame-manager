@@ -25,32 +25,35 @@ export function Library({ items, loading, error, onDelete, onUpdated }: Props) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [editing, setEditing] = useState<LibraryItem | null>(null);
 
+  const filtered = useMemo(() => {
+    const query = filter.trim().toLowerCase();
+    if (!query) return items;
+    return items.filter((item) =>
+      [
+        item.game.name,
+        item.product?.title ?? "",
+        item.platform,
+        item.condition ?? "",
+        item.notes ?? "",
+        item.product?.gtin ?? "",
+      ].some((value) => value.toLowerCase().includes(query)),
+    );
+  }, [items, filter]);
+
   const stats = useMemo(
     () => ({
-      total: items.length,
-      physical: items.filter((item) => item.ownership === "physical").length,
-      digital: items.filter((item) => item.ownership === "digital").length,
-      games: new Set(items.map((item) => item.game.id)).size,
+      total: filtered.length,
+      physical: filtered.filter((item) => item.ownership === "physical").length,
+      digital: filtered.filter((item) => item.ownership === "digital").length,
+      games: new Set(filtered.map((item) => item.game.id)).size,
     }),
-    [items],
+    [filtered],
   );
 
-  const visible = useMemo(() => {
-    const query = filter.trim().toLowerCase();
-    const filtered = !query
-      ? items
-      : items.filter((item) =>
-          [
-            item.game.name,
-            item.product?.title ?? "",
-            item.platform,
-            item.condition ?? "",
-            item.notes ?? "",
-            item.product?.gtin ?? "",
-          ].some((value) => value.toLowerCase().includes(query)),
-        );
-    return sortLibraryItems(filtered, sortBy, sortDirection);
-  }, [items, filter, sortBy, sortDirection]);
+  const visible = useMemo(
+    () => sortLibraryItems(filtered, sortBy, sortDirection),
+    [filtered, sortBy, sortDirection],
+  );
 
   async function handleDelete(item: LibraryItem) {
     if (deletingId) return;

@@ -88,31 +88,34 @@ export function PublicLibrary({ slug }: { slug: string }) {
     };
   }, [slug]);
 
-  const stats = useMemo(() => {
-    const items = data?.items ?? [];
-    return {
-      total: items.length,
-      physical: items.filter((item) => item.ownership === "physical").length,
-      digital: items.filter((item) => item.ownership === "digital").length,
-      games: new Set(items.map((item) => item.game.id)).size,
-    };
-  }, [data]);
-
-  const visible = useMemo(() => {
+  const filtered = useMemo(() => {
     const items = data?.items ?? [];
     const query = filter.trim().toLowerCase();
-    const filtered = !query
-      ? items
-      : items.filter((item) =>
-          [
-            item.game.name,
-            item.platform,
-            item.condition ?? "",
-            item.game.genres.join(" "),
-          ].some((value) => value.toLowerCase().includes(query)),
-        );
-    return sortLibraryItems(filtered, sortBy, sortDirection);
-  }, [data, filter, sortBy, sortDirection]);
+    if (!query) return items;
+    return items.filter((item) =>
+      [
+        item.game.name,
+        item.platform,
+        item.condition ?? "",
+        item.game.genres.join(" "),
+      ].some((value) => value.toLowerCase().includes(query)),
+    );
+  }, [data, filter]);
+
+  const stats = useMemo(
+    () => ({
+      total: filtered.length,
+      physical: filtered.filter((item) => item.ownership === "physical").length,
+      digital: filtered.filter((item) => item.ownership === "digital").length,
+      games: new Set(filtered.map((item) => item.game.id)).size,
+    }),
+    [filtered],
+  );
+
+  const visible = useMemo(
+    () => sortLibraryItems(filtered, sortBy, sortDirection),
+    [filtered, sortBy, sortDirection],
+  );
 
   return (
     <div className="public-shell">
