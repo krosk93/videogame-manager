@@ -246,7 +246,6 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     setSearchResults([]);
     setSearchSource(null);
     setSelected(null);
-    setSelectedPlatform("");
     setSearching(false);
   }
 
@@ -257,7 +256,6 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     setManual(null);
     setError(null);
     setSearchQuery("");
-    setSearchPlatform("");
     clearSearch();
   }
 
@@ -296,11 +294,20 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     }
   }
 
+  function pickPlatformForCandidate(candidate: GameMetadataCandidate): string {
+    const candidatePlatforms = candidate.platforms
+      .map((platform) => canonicalizePlatform(platform))
+      .filter((platform): platform is string => Boolean(platform));
+    const preferred = canonicalizePlatform(selectedPlatform);
+    if (preferred && candidatePlatforms.includes(preferred)) return preferred;
+    const filter = canonicalizePlatform(searchPlatform);
+    if (filter && candidatePlatforms.includes(filter)) return filter;
+    return candidatePlatforms[0] ?? filter ?? preferred ?? PLATFORMS[0] ?? "Other";
+  }
+
   function selectCandidate(candidate: GameMetadataCandidate) {
     setSelected(candidate);
-    setSelectedPlatform(
-      canonicalizePlatform(candidate.platforms[0]) ?? PLATFORMS[0] ?? "Other",
-    );
+    setSelectedPlatform(pickPlatformForCandidate(candidate));
     setPreviewFields(EMPTY_PREVIEW);
     setError(null);
   }
@@ -667,7 +674,11 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                 id={`search-platform-${mode}`}
                 className="input"
                 value={searchPlatform}
-                onChange={(event) => setSearchPlatform(event.target.value)}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setSearchPlatform(next);
+                  if (next) setSelectedPlatform(next);
+                }}
                 disabled={searching || busy}
               >
                 <option value="">Qualsevol plataforma</option>
