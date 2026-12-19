@@ -314,14 +314,14 @@ export function AddGame({ mode = "library", onAdded }: Props) {
   }
 
   function pickPlatformForCandidate(candidate: GameMetadataCandidate): string {
+    const preferred = canonicalizePlatform(selectedPlatform);
+    if (preferred) return preferred;
+    const filter = canonicalizePlatform(searchPlatform);
+    if (filter) return filter;
     const candidatePlatforms = candidate.platforms
       .map((platform) => canonicalizePlatform(platform))
       .filter((platform): platform is string => Boolean(platform));
-    const preferred = canonicalizePlatform(selectedPlatform);
-    if (preferred && candidatePlatforms.includes(preferred)) return preferred;
-    const filter = canonicalizePlatform(searchPlatform);
-    if (filter && candidatePlatforms.includes(filter)) return filter;
-    return candidatePlatforms[0] ?? filter ?? preferred ?? PLATFORMS[0] ?? "Other";
+    return candidatePlatforms[0] ?? PLATFORMS[0] ?? "Other";
   }
 
   function selectCandidate(candidate: GameMetadataCandidate) {
@@ -332,12 +332,15 @@ export function AddGame({ mode = "library", onAdded }: Props) {
   }
 
   function optionsForCandidate(candidate: GameMetadataCandidate): string[] {
-    const base = candidate.platforms.length > 0 ? [...candidate.platforms] : [...PLATFORMS];
-    const normalizedSelected = canonicalizePlatform(selectedPlatform) ?? selectedPlatform;
-    if (normalizedSelected && !base.includes(normalizedSelected)) {
-      return [normalizedSelected, ...base];
+    const options = new Set<string>();
+    for (const platform of candidate.platforms) {
+      const canonical = canonicalizePlatform(platform);
+      if (canonical) options.add(canonical);
     }
-    return base.length > 0 ? base : [normalizedSelected || "Other"];
+    for (const platform of PLATFORMS) options.add(platform);
+    const selected = canonicalizePlatform(selectedPlatform);
+    if (selected) options.add(selected);
+    return [...options];
   }
 
   async function addSelected() {
@@ -819,6 +822,10 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                       </option>
                     ))}
                   </select>
+                  <p className="hint">
+                    Pots canviar-la a qualsevol plataforma, encara que la metadata en mostri
+                    una altra.
+                  </p>
                 </div>
                 {!isWishlist ? (
                   <>

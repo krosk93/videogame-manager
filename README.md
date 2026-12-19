@@ -285,7 +285,8 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
   títol, la plataforma i la regió resolts, i la cerca per nom també admet serials.
   - Pestanya **Per nom**: cerca per títol (i plataforma opcional); resultats de LaunchBox
     offline primer i IGDB com a fallback; selecció del candidat, tria de plataforma
-    (totes les del joc o la de LaunchBox), format/condició/notes i alta sense GTIN. Si no
+    (qualsevol de la llista canònica, no només les de la metadata), format/condició/notes
+    i alta sense GTIN. Si no
     hi ha cap coincidència, s'obre l'alta manual amb el nom cercat precarregat i editable
     (i la plataforma del filtre, si n'hi ha).
 - **Llista de desitjos**:
