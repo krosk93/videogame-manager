@@ -264,8 +264,12 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
     pestanya nova.
   - La pàgina pública `/u/:slug` té vista de només lectura amb cerca, estadístiques i
     targetes; no mostra correu, notes personals, desitjos ni dades d'adquisició.
-- Escàner de càmera amb `BarcodeDetector` (Chrome/Android i navegadors compatibles).
-  Requereix HTTPS o `localhost`. Si el navegador no ho suporta, queda l'entrada manual.
+- Escàner de càmera:
+  - Usa `BarcodeDetector` natiu quan existeix (Chrome/Android).
+  - **Fallback ZXing** (`@zxing/browser`, càrrega diferida) per a iPhone/Safari i navegadors
+    sense `BarcodeDetector`; llegeix EAN-13, EAN-8, UPC-A i UPC-E.
+  - Requereix HTTPS (o `localhost`) i permís de càmera; la CSP/Permissions-Policy ja
+    permeten `camera=(self)`. Si tot falla, queda l'entrada manual.
 - Si el codi no es troba, formulari d'alta manual amb el codi precarregat.
 - **Mòbil**:
   - Breakpoints a 1080/900/680/380 px: graella a una columna, barra superior amb
