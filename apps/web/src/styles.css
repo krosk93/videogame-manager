@@ -3603,3 +3603,25 @@ select.input option {
     border-color: var(--border-strong);
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Virtualized grids                                                   */
+/* ------------------------------------------------------------------ */
+
+.virtual-grid {
+  position: relative;
+  width: 100%;
+}
+
+.virtual-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: grid;
+  align-items: stretch;
+}
+
+.virtual-grid .game-card {
+  animation: none;
+}

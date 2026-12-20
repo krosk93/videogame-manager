@@ -12,6 +12,7 @@ import { EditItemModal } from "./EditItemModal";
 import { LibrarySortControls } from "./LibrarySortControls";
 import { PlatformOverview } from "./PlatformOverview";
 import { ValuationCard } from "./ValuationCard";
+import { VirtualGrid } from "./VirtualGrid";
 
 interface Props {
   items: LibraryItem[];
@@ -230,13 +231,15 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
           </button>
         </div>
       ) : (
-        <div className="items-grid">
-          {visible.map((item) => {
+        <VirtualGrid
+          items={visible}
+          getKey={(item) => item.id}
+          ariaLabel="Jocs de la biblioteca"
+          renderItem={(item) => {
             const deleting = deletingId === item.id;
             const meta = metadataSourceInfo(item.game.metadataSource);
             return (
               <article
-                key={item.id}
                 className={`game-card ${deleting ? "removing" : ""}`}
                 aria-busy={deleting}
               >
@@ -318,8 +321,8 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
                 </div>
               </article>
             );
-          })}
-        </div>
+          }}
+        />
       )}
 
       {editing ? (

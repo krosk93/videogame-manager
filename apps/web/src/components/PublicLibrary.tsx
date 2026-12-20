@@ -12,6 +12,7 @@ import { LibrarySortControls } from "./LibrarySortControls";
 import { LogoMark } from "./Logo";
 import { PlatformOverview } from "./PlatformOverview";
 import { ValuationCard } from "./ValuationCard";
+import { VirtualGrid } from "./VirtualGrid";
 
 function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) {
   const meta = metadataSourceInfo(item.game.metadataSource);
@@ -292,11 +293,12 @@ export function PublicLibrary({ slug }: { slug: string }) {
                   </button>
                 </div>
               ) : (
-                <div className="items-grid">
-                  {visible.map((item) => (
-                    <PublicGameCard key={item.id} item={item} />
-                  ))}
-                </div>
+                <VirtualGrid
+                  items={visible}
+                  getKey={(item) => item.id}
+                  ariaLabel="Jocs de la biblioteca pública"
+                  renderItem={(item) => <PublicGameCard item={item} />}
+                />
               )}
             </section>
           </>
