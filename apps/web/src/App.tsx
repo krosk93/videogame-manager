@@ -3,6 +3,7 @@ import { api, type User } from "./api";
 import { AuthScreen } from "./components/AuthScreen";
 import { Dashboard } from "./components/Dashboard";
 import { PublicLibrary } from "./components/PublicLibrary";
+import { LogoMark } from "./components/Logo";
 
 function readPublicSlug(): string | null {
   if (typeof window === "undefined") return null;
@@ -56,10 +57,13 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="boot">
-        <div className="spinner" />
+      <main className="boot" role="status" aria-live="polite">
+        <div className="boot-logo">
+          <LogoMark size={48} />
+        </div>
+        <div className="spinner" aria-hidden="true" />
         <span>Carregant la biblioteca…</span>
-      </div>
+      </main>
     );
   }
 

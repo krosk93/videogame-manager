@@ -17,11 +17,10 @@ export function PlatformOverview({ stats, active, totalItems, onSelect }: Props)
         <span className="label">Per plataforma</span>
         <span className="hint">Títols: teus / total LaunchBox</span>
       </div>
-      <div className="chip-row" role="tablist" aria-label="Filtrar per plataforma">
+      <div className="chip-row" role="group" aria-label="Filtrar per plataforma">
         <button
           type="button"
-          role="tab"
-          aria-selected={active === "all"}
+          aria-pressed={active === "all"}
           className={`chip ${active === "all" ? "active" : ""}`}
           onClick={() => onSelect("all")}
         >
@@ -40,8 +39,7 @@ export function PlatformOverview({ stats, active, totalItems, onSelect }: Props)
             <button
               key={stat.platform}
               type="button"
-              role="tab"
-              aria-selected={active === stat.platform}
+                  aria-pressed={active === stat.platform}
               className={`chip ${active === stat.platform ? "active" : ""}`}
               title={title}
               onClick={() => onSelect(stat.platform)}

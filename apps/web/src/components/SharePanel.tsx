@@ -9,6 +9,7 @@ export function SharePanel() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -32,11 +33,18 @@ export function SharePanel() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(false), 3500);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
     setError(null);
     setCopied(false);
+    setSaved(false);
     try {
       const res = await api.updateShare({
         public: enabled,
@@ -45,6 +53,7 @@ export function SharePanel() {
       setSettings(res);
       setEnabled(res.public);
       setSlug(res.slug ?? "");
+      setSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No s'ha pogut desar la configuració");
     } finally {
@@ -69,30 +78,38 @@ export function SharePanel() {
   return (
     <section className="panel share-panel" aria-labelledby="share-title">
       <div className="panel-head">
-        <div>
+        <div className="panel-copy">
           <p className="eyebrow">Compartir</p>
           <h2 id="share-title" className="panel-title">
             Biblioteca pública
           </h2>
+          <p className="panel-description">
+            Tria una adreça fàcil de recordar i controla la visibilitat de la col·lecció.
+          </p>
         </div>
       </div>
 
       {loading ? (
-        <div className="loading-row">
-          <div className="spinner" />
+        <div className="loading-row" role="status">
+          <div className="spinner" aria-hidden="true" />
           <span>Carregant la configuració…</span>
         </div>
       ) : (
-        <form className="form" onSubmit={handleSubmit}>
+        <form className="form" onSubmit={handleSubmit} aria-busy={saving}>
           <label className="toggle-row">
             <input
               type="checkbox"
+              role="switch"
               checked={enabled}
-              onChange={(event) => setEnabled(event.target.checked)}
+              aria-describedby="share-visibility-hint"
+              onChange={(event) => {
+                setEnabled(event.target.checked);
+                setSaved(false);
+              }}
             />
             <span>
               <strong>Fer la meva biblioteca pública</strong>
-              <small>
+              <small id="share-visibility-hint">
                 Qualsevol persona amb l'enllaç podrà veure els jocs que tens. Ho pots
                 desactivar quan vulguis.
               </small>
@@ -110,14 +127,18 @@ export function SharePanel() {
                 className="input mono"
                 type="text"
                 value={slug}
-                onChange={(event) => setSlug(event.target.value)}
+                onChange={(event) => {
+                  setSlug(event.target.value);
+                  setSaved(false);
+                }}
+                aria-describedby="share-slug-hint"
                 placeholder="el-meu-slug"
                 autoComplete="off"
                 spellCheck={false}
                 maxLength={40}
               />
             </div>
-            <p className="hint">
+            <p className="hint" id="share-slug-hint">
               De 3 a 40 caràcters: lletres minúscules, números i guions. Si el deixes buit
               quan actives la biblioteca, se'n generarà un automàticament.
             </p>
@@ -129,8 +150,15 @@ export function SharePanel() {
             </div>
           ) : null}
 
+          {saved ? (
+            <div className="success-banner" role="status">
+              Configuració desada correctament.
+            </div>
+          ) : null}
+
           <div className="result-actions">
-            <button type="submit" className="btn primary" disabled={saving}>
+            <button type="submit" className="btn primary" disabled={saving} aria-busy={saving}>
+              {saving ? <span className="button-spinner" aria-hidden="true" /> : null}
               {saving ? "Desant…" : "Desa la configuració"}
             </button>
             {enabled && slug && !publicUrl ? (
@@ -150,12 +178,24 @@ export function SharePanel() {
                   aria-label="Enllaç públic de la biblioteca"
                   onFocus={(event) => event.currentTarget.select()}
                 />
-                <button type="button" className="btn ghost" onClick={() => void copyLink()}>
+                <button
+                  type="button"
+                  className={`btn ghost ${copied ? "copied" : ""}`}
+                  onClick={() => void copyLink()}
+                >
                   {copied ? "Copiat!" : "Copiar"}
                 </button>
               </div>
+              <span className="sr-only" role="status">
+                {copied ? "Enllaç copiat al porta-retalls." : ""}
+              </span>
               <div className="result-actions">
-                <a className="btn primary" href={`/u/${settings!.slug}`} target="_blank" rel="noreferrer">
+                <a
+                  className="btn primary"
+                  href={`/u/${settings!.slug}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
                   Obrir la pàgina pública
                 </a>
               </div>

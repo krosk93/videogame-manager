@@ -76,13 +76,20 @@ export function Wishlist({
   }
 
   return (
-    <section className="panel library-panel wishlist-panel" aria-labelledby="wishlist-title">
+    <section
+      className="panel library-panel wishlist-panel"
+      aria-labelledby="wishlist-title"
+      aria-busy={loading}
+    >
       <div className="panel-head library-head">
-        <div>
+        <div className="panel-copy">
           <p className="eyebrow">Desitjos</p>
           <h2 id="wishlist-title" className="panel-title">
             Llista de desitjos
           </h2>
+          <p className="panel-description">
+            Reserva els pròxims jocs i mou-los a la biblioteca quan els tinguis.
+          </p>
         </div>
         <div className="stats" aria-label="Resum de la llista de desitjos">
           <div className="stat">
@@ -97,11 +104,10 @@ export function Wishlist({
       </div>
 
       {items.length > 0 ? (
-        <div className="chip-row" role="tablist" aria-label="Filtrar per plataforma">
+        <div className="chip-row" role="group" aria-label="Filtrar per plataforma">
           <button
             type="button"
-            role="tab"
-            aria-selected={activeFilter === "all"}
+            aria-pressed={activeFilter === "all"}
             className={`chip ${activeFilter === "all" ? "active" : ""}`}
             onClick={() => setPlatformFilter("all")}
           >
@@ -111,8 +117,7 @@ export function Wishlist({
             <button
               key={platform}
               type="button"
-              role="tab"
-              aria-selected={activeFilter === platform}
+              aria-pressed={activeFilter === platform}
               className={`chip ${activeFilter === platform ? "active" : ""}`}
               onClick={() => setPlatformFilter(platform)}
             >
@@ -134,17 +139,24 @@ export function Wishlist({
       ) : null}
 
       {loading ? (
-        <div className="items-grid" aria-busy="true" aria-label="Carregant desitjos">
-          {Array.from({ length: 3 }).map((_, index) => (
-            <div key={index} className="game-card skeleton-card">
-              <div className="cover skeleton" />
-              <div className="card-body">
-                <div className="skeleton-line skeleton" />
-                <div className="skeleton-line short skeleton" />
+        <>
+          <div className="loading-row library-loading" role="status">
+            <div className="spinner" aria-hidden="true" />
+            <span>Carregant la llista de desitjos…</span>
+          </div>
+          <div className="items-grid" aria-hidden="true">
+            {Array.from({ length: 3 }).map((_, index) => (
+              <div key={index} className="game-card skeleton-card">
+                <div className="cover skeleton" />
+                <div className="card-body">
+                  <div className="skeleton-line skeleton" />
+                  <div className="skeleton-line short skeleton" />
+                  <div className="skeleton-line skeleton-badge skeleton" />
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </>
       ) : items.length === 0 ? (
         <div className="empty">
           <div className="empty-icon" aria-hidden="true">
@@ -152,8 +164,8 @@ export function Wishlist({
           </div>
           <h3 className="empty-title">Cap joc a la llista de desitjos</h3>
           <p className="empty-text">
-            Afegeix jocs que encara no tens pel seu EAN/UPC o manualment. Es dividiran
-            automàticament per plataformes.
+            Cerca els jocs que encara no tens pel codi o pel nom. Els organitzarem per
+            plataforma i podràs moure'ls a la biblioteca quan els aconsegueixis.
           </p>
         </div>
       ) : (
@@ -171,8 +183,16 @@ export function Wishlist({
                   const busy = busyId === item.id;
                   const meta = metadataSourceInfo(item.game.metadataSource);
                   return (
-                    <article key={item.id} className={`game-card wishlist-card ${busy ? "removing" : ""}`}>
-                      <div className="cover" style={coverStyle(item.game.coverUrl, item.game.id)}>
+                    <article
+                      key={item.id}
+                      className={`game-card wishlist-card ${busy ? "removing" : ""}`}
+                      aria-busy={busy}
+                    >
+                      <div
+                        className="cover"
+                        style={coverStyle(item.game.coverUrl, item.game.id)}
+                        aria-hidden="true"
+                      >
                         {item.game.coverUrl ? (
                           <img src={item.game.coverUrl} alt="" loading="lazy" />
                         ) : (

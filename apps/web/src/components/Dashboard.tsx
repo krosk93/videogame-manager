@@ -23,6 +23,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [wishlistError, setWishlistError] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,6 +68,12 @@ export function Dashboard({ user, onLoggedOut }: Props) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
   async function handleLogout() {
     if (loggingOut) return;
     setLoggingOut(true);
@@ -82,21 +89,25 @@ export function Dashboard({ user, onLoggedOut }: Props) {
   function handleLibraryAdded(item: LibraryItem | WishlistItem) {
     setItems((previous) => [item as LibraryItem, ...previous]);
     setLibraryError(null);
+    setNotice(`«${item.game.name}» s'ha afegit a la biblioteca.`);
   }
 
   function handleWishlistAdded(item: LibraryItem | WishlistItem) {
     setWishlist((previous) => [item as WishlistItem, ...previous]);
     setWishlistError(null);
+    setNotice(`«${item.game.name}» s'ha afegit a la llista de desitjos.`);
   }
 
   async function handleDeleteLibrary(id: string) {
     await api.deleteItem(id);
     setItems((previous) => previous.filter((item) => item.id !== id));
+    setNotice("El joc s'ha eliminat de la biblioteca.");
   }
 
   function handleLibraryUpdated(item: LibraryItem) {
     setItems((previous) => previous.map((existing) => (existing.id === item.id ? item : existing)));
     setLibraryError(null);
+    setNotice("Els canvis s'han desat correctament.");
   }
 
   function handleWishlistUpdated(item: WishlistItem) {
@@ -104,11 +115,13 @@ export function Dashboard({ user, onLoggedOut }: Props) {
       previous.map((existing) => (existing.id === item.id ? item : existing)),
     );
     setWishlistError(null);
+    setNotice("Els canvis s'han desat correctament.");
   }
 
   async function handleDeleteWishlist(id: string) {
     await api.deleteWishlistItem(id);
     setWishlist((previous) => previous.filter((item) => item.id !== id));
+    setNotice("El joc s'ha tret de la llista de desitjos.");
   }
 
   async function handleAcquireWishlist(id: string) {
@@ -116,6 +129,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
     setWishlist((previous) => previous.filter((item) => item.id !== id));
     setItems((previous) => [res.item, ...previous]);
     setLibraryError(null);
+    setNotice(`«${res.item.game.name}» ara és a la biblioteca.`);
   }
 
   async function handleMoveWishlist(id: string, platform: string) {
@@ -123,13 +137,17 @@ export function Dashboard({ user, onLoggedOut }: Props) {
     setWishlist((previous) =>
       previous.map((item) => (item.id === id ? res.item : item)),
     );
+    setNotice("La plataforma s'ha actualitzat.");
   }
 
   const displayName = user.name || user.email.split("@")[0] || "Jugador";
 
   return (
     <div className="app-shell">
-      <header className="topbar">
+      <a className="skip-link" href="#main-content">
+        Salta al contingut principal
+      </a>
+      <header className="topbar dashboard-topbar">
         <div className="brand">
           <LogoMark size={34} />
           <div>
@@ -166,6 +184,9 @@ export function Dashboard({ user, onLoggedOut }: Props) {
         </nav>
 
         <div className="user-area">
+          <span className="user-avatar" aria-hidden="true">
+            {displayName.charAt(0).toUpperCase()}
+          </span>
           <span className="user-name" title={user.email}>
             Hola, {displayName}
           </span>
@@ -174,6 +195,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
             className="btn ghost small"
             onClick={() => void handleLogout()}
             disabled={loggingOut}
+            aria-busy={loggingOut}
           >
             {loggingOut ? "Sortint…" : "Tanca sessió"}
           </button>
@@ -181,7 +203,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
       </header>
 
       {view === "library" ? (
-        <main className="layout">
+        <main id="main-content" className="layout" tabIndex={-1}>
           <AddGame key="library-add" mode="library" onAdded={handleLibraryAdded} />
           <Library
             items={items}
@@ -193,7 +215,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
           />
         </main>
       ) : view === "wishlist" ? (
-        <main className="layout">
+        <main id="main-content" className="layout" tabIndex={-1}>
           <AddGame key="wishlist-add" mode="wishlist" onAdded={handleWishlistAdded} />
           <Wishlist
             items={wishlist}
@@ -206,7 +228,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
           />
         </main>
       ) : (
-        <main className="layout single">
+        <main id="main-content" className="layout single" tabIndex={-1}>
           <SharePanel />
         </main>
       )}
@@ -215,6 +237,24 @@ export function Dashboard({ user, onLoggedOut }: Props) {
         <span>SQLite local · LaunchBox offline + IGDB · Cau de codis de barres</span>
         <span>Físics, digitals, desitjos i biblioteca pública</span>
       </footer>
+
+      {notice ? (
+        <div className="toast" role="status" aria-live="polite" aria-atomic="true">
+          <span className="toast-icon" aria-hidden="true">
+            ✓
+          </span>
+          <span className="toast-message">{notice}</span>
+          <button
+            type="button"
+            className="icon-btn toast-close"
+            onClick={() => setNotice(null)}
+            aria-label="Tancar la notificació"
+            title="Tancar la notificació"
+          >
+            ✕
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

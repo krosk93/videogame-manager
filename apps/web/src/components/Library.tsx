@@ -104,13 +104,14 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
   }
 
   return (
-    <section className="panel library-panel" aria-labelledby="library-title">
+    <section className="panel library-panel" aria-labelledby="library-title" aria-busy={loading}>
       <div className="panel-head library-head">
-        <div>
+        <div className="panel-copy">
           <p className="eyebrow">Col·lecció</p>
           <h2 id="library-title" className="panel-title">
             La meva biblioteca
           </h2>
+          <p className="panel-description">Cerca, filtra i gestiona tots els teus jocs.</p>
         </div>
         <div className="stats" aria-label="Resum de la biblioteca">
           <div className="stat">
@@ -135,14 +136,20 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
       {items.length > 0 ? <ValuationCard mode="library" refreshKey={valuationKey} /> : null}
 
       <div className="library-tools">
-        <input
-          className="input search-input"
-          type="search"
-          placeholder="Filtrar per títol, plataforma, regió, notes o codi…"
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          aria-label="Filtrar biblioteca"
-        />
+        <div className="search-control">
+          <svg className="search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="8.5" cy="8.5" r="5.25" stroke="currentColor" strokeWidth="1.5" />
+            <path d="m12.5 12.5 4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+          <input
+            className="input search-input"
+            type="search"
+            placeholder="Filtrar per títol, plataforma, regió, notes o codi…"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            aria-label="Filtrar biblioteca"
+          />
+        </div>
         <LibrarySortControls
           idPrefix="library"
           sortBy={sortBy}
@@ -175,17 +182,24 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
       ) : null}
 
       {loading ? (
-        <div className="items-grid" aria-busy="true" aria-label="Carregant biblioteca">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <div key={index} className="game-card skeleton-card">
-              <div className="cover skeleton" />
-              <div className="card-body">
-                <div className="skeleton-line skeleton" />
-                <div className="skeleton-line short skeleton" />
+        <>
+          <div className="loading-row library-loading" role="status">
+            <div className="spinner" aria-hidden="true" />
+            <span>Carregant la teva col·lecció…</span>
+          </div>
+          <div className="items-grid" aria-hidden="true">
+            {Array.from({ length: 4 }).map((_, index) => (
+              <div key={index} className="game-card skeleton-card">
+                <div className="cover skeleton" />
+                <div className="card-body">
+                  <div className="skeleton-line skeleton" />
+                  <div className="skeleton-line short skeleton" />
+                  <div className="skeleton-line skeleton-badge skeleton" />
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </>
       ) : items.length === 0 ? (
         <div className="empty">
           <div className="empty-icon" aria-hidden="true">
@@ -193,14 +207,27 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
           </div>
           <h3 className="empty-title">Encara no hi ha cap joc</h3>
           <p className="empty-text">
-            Escaneja o escriu un EAN/UPC per afegir el primer joc físic. Si el codi no és
-            al catàleg, el podràs donar d'alta manualment.
+            Afegeix el primer joc amb un codi de barres o una cerca per nom. També pots
+            completar les dades manualment si no apareix al catàleg.
           </p>
         </div>
       ) : visible.length === 0 ? (
         <div className="empty">
+          <div className="empty-icon" aria-hidden="true">
+            ⌕
+          </div>
           <h3 className="empty-title">Cap coincidència</h3>
-          <p className="empty-text">Prova amb un altre text de cerca.</p>
+          <p className="empty-text">Prova una altra cerca o una altra plataforma.</p>
+          <button
+            type="button"
+            className="btn ghost small"
+            onClick={() => {
+              setFilter("");
+              setPlatformFilter("all");
+            }}
+          >
+            Neteja els filtres
+          </button>
         </div>
       ) : (
         <div className="items-grid">
@@ -208,8 +235,16 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
             const deleting = deletingId === item.id;
             const meta = metadataSourceInfo(item.game.metadataSource);
             return (
-              <article key={item.id} className={`game-card ${deleting ? "removing" : ""}`}>
-                <div className="cover" style={coverStyle(item.game.coverUrl, item.game.id)}>
+              <article
+                key={item.id}
+                className={`game-card ${deleting ? "removing" : ""}`}
+                aria-busy={deleting}
+              >
+                <div
+                  className="cover"
+                  style={coverStyle(item.game.coverUrl, item.game.id)}
+                  aria-hidden="true"
+                >
                   {item.game.coverUrl ? (
                     <img src={item.game.coverUrl} alt="" loading="lazy" />
                   ) : (

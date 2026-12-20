@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { canonicalizePlatform } from "@vgm/providers";
 import {
   api,
@@ -39,6 +39,7 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
   const [notes, setNotes] = useState(item.notes ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const modalRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -47,6 +48,43 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose, saving]);
+
+  useEffect(() => {
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const trapFocus = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || !modalRef.current) return;
+      const focusable = Array.from(
+        modalRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusable.length === 0) return;
+
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      if (!modalRef.current.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener("keydown", trapFocus);
+    return () => {
+      window.removeEventListener("keydown", trapFocus);
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused?.focus();
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -98,7 +136,15 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
         if (event.target === event.currentTarget && !saving) onClose();
       }}
     >
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="edit-game-title">
+      <div
+        ref={modalRef}
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="edit-game-title"
+        aria-describedby="edit-game-description"
+        aria-busy={saving}
+      >
         <div className="modal-head">
           <div>
             <p className="eyebrow">Editar</p>
@@ -116,7 +162,7 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
           </button>
         </div>
 
-        <form className="form" onSubmit={handleSubmit}>
+        <form className="form" onSubmit={handleSubmit} aria-busy={saving}>
           <div className="form-grid">
             <div className="field span-2">
               <label className="label" htmlFor="edit-title">
@@ -250,7 +296,7 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
             </div>
           </div>
 
-          <div className="modal-meta">
+          <div className="modal-meta" id="edit-game-description">
             <span className={`badge ${meta.className}`} title={meta.title}>
               {meta.label}
             </span>
@@ -270,7 +316,8 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
             <button type="button" className="btn ghost" onClick={onClose} disabled={saving}>
               Cancel·lar
             </button>
-            <button type="submit" className="btn primary" disabled={saving}>
+            <button type="submit" className="btn primary" disabled={saving} aria-busy={saving}>
+              {saving ? <span className="button-spinner" aria-hidden="true" /> : null}
               {saving ? "Desant i cercant…" : "Desa i torna a cercar"}
             </button>
           </div>

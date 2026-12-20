@@ -504,21 +504,27 @@ export function AddGame({ mode = "library", onAdded }: Props) {
   }
 
   return (
-    <section className="panel add-panel" aria-labelledby="add-title">
+    <section
+      className="panel add-panel"
+      aria-labelledby="add-title"
+      aria-busy={busy || searching}
+    >
       <div className="panel-head">
-        <div>
+        <div className="panel-copy">
           <p className="eyebrow">{isWishlist ? "Desitjos" : "Afegir"}</p>
           <h2 id="add-title" className="panel-title">
             {isWishlist ? "Afegir a desitjos" : "Afegir un joc"}
           </h2>
+          <p className="panel-description">
+            Busca per codi o per nom i revisa les dades abans de desar.
+          </p>
         </div>
       </div>
 
-      <div className="segmented entry-switch" role="tablist" aria-label="Mètode d'alta">
+      <div className="segmented entry-switch" role="group" aria-label="Mètode d'alta">
         <button
           type="button"
-          role="tab"
-          aria-selected={entryMode === "code"}
+          aria-pressed={entryMode === "code"}
           className={`segment ${entryMode === "code" ? "active" : ""}`}
           onClick={() => changeEntryMode("code")}
         >
@@ -526,8 +532,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={entryMode === "name"}
+          aria-pressed={entryMode === "name"}
           className={`segment ${entryMode === "name" ? "active" : ""}`}
           onClick={() => changeEntryMode("name")}
         >
@@ -560,6 +565,8 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                   onClick={toggleScanning}
                   disabled={busy}
                   aria-pressed={scanning}
+                  aria-expanded={scanning}
+                  aria-controls={`scanner-${mode}`}
                 >
                   <CameraIcon />
                   {scanning ? "Tancar" : "Escanejar"}
@@ -609,6 +616,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           </form>
 
           <Scanner
+            id={`scanner-${mode}`}
             active={scanning}
             continuous={rapidMode}
             onClose={() => setScanning(false)}
@@ -744,7 +752,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           </form>
 
           {searchResults.length > 0 ? (
-            <div className="search-results" role="list" aria-label="Resultats de la cerca">
+            <div className="search-results" role="group" aria-label="Resultats de la cerca">
               {searchResults.map((candidate) => {
                 const key = `${candidate.source}:${candidate.externalId}`;
                 const isSelected =
@@ -755,8 +763,8 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                   <button
                     key={key}
                     type="button"
-                    role="listitem"
                     className={`search-result ${isSelected ? "active" : ""}`}
+                    aria-pressed={isSelected}
                     onClick={() => selectCandidate(candidate)}
                   >
                     <span className="search-result-cover" aria-hidden="true">
@@ -798,6 +806,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                       selected.coverUrl,
                       `${selected.source}:${selected.externalId}`,
                     )}
+                    aria-hidden="true"
                   >
                     {selected.coverUrl ? (
                       <img src={selected.coverUrl} alt="" loading="lazy" />
@@ -1124,7 +1133,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
       ) : null}
 
       {manual ? (
-        <form className="result-card manual-card" onSubmit={submitManual}>
+        <form className="result-card manual-card" onSubmit={submitManual} aria-busy={busy}>
           <div className="result-head">
             <div>
               <p className="eyebrow">

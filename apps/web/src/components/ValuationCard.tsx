@@ -75,7 +75,22 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
     );
   }
 
-  if (!valuation) return null;
+  if (!valuation) {
+    return (
+      <section
+        className="valuation-card muted valuation-loading"
+        aria-label="Valoració aproximada"
+        aria-busy="true"
+        role="status"
+      >
+        <div>
+          <p className="eyebrow">Valoració aproximada</p>
+          <p className="valuation-note">Consultant les cotitzacions…</p>
+        </div>
+        <div className="spinner" aria-hidden="true" />
+      </section>
+    );
+  }
 
   if (!valuation.configured) {
     if (mode === "public") return null;

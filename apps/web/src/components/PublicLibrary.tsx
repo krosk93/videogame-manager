@@ -17,7 +17,11 @@ function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) 
   const meta = metadataSourceInfo(item.game.metadataSource);
   return (
     <article className="game-card">
-      <div className="cover" style={coverStyle(item.game.coverUrl, item.game.id)}>
+      <div
+        className="cover"
+        style={coverStyle(item.game.coverUrl, item.game.id)}
+        aria-hidden="true"
+      >
         {item.game.coverUrl ? (
           <img src={item.game.coverUrl} alt="" loading="lazy" />
         ) : (
@@ -154,7 +158,10 @@ export function PublicLibrary({ slug }: { slug: string }) {
 
   return (
     <div className="public-shell">
-      <header className="topbar">
+      <a className="skip-link" href="#main-content">
+        Salta al contingut principal
+      </a>
+      <header className="topbar public-topbar">
         <a className="brand brand-link" href="/">
           <LogoMark size={34} />
           <div>
@@ -167,14 +174,14 @@ export function PublicLibrary({ slug }: { slug: string }) {
         </a>
       </header>
 
-      <main className="public-main">
+      <main id="main-content" className="public-main" tabIndex={-1}>
         {loading ? (
-          <div className="boot inline">
-            <div className="spinner" />
+          <div className="boot inline" role="status">
+            <div className="spinner" aria-hidden="true" />
             <span>Carregant la biblioteca…</span>
           </div>
         ) : error ? (
-          <div className="panel public-error">
+          <div className="panel public-error" role="alert">
             <h1>Biblioteca no disponible</h1>
             <p>{error}</p>
             <a className="btn ghost" href="/">
@@ -183,10 +190,12 @@ export function PublicLibrary({ slug }: { slug: string }) {
           </div>
         ) : data ? (
           <>
-            <section className="public-hero">
-              <div>
+            <section className="public-hero" aria-labelledby="public-library-title">
+              <div className="public-hero-copy">
                 <p className="eyebrow">Biblioteca pública</p>
-                <h1 className="public-title">{data.owner.name}</h1>
+                <h1 id="public-library-title" className="public-title">
+                  {data.owner.name}
+                </h1>
                 <p className="public-sub">
                   Col·lecció de videojocs físics i digitals · <span className="mono">/u/{data.slug}</span>
                 </p>
@@ -211,20 +220,31 @@ export function PublicLibrary({ slug }: { slug: string }) {
               </div>
             </section>
 
-            <section className="panel library-panel">
+            <section className="panel library-panel" aria-label="Jocs de la biblioteca pública">
               {items.length > 0 ? (
                 <ValuationCard mode="public" slug={slug} refreshKey={valuationKey} />
               ) : null}
 
               <div className="library-tools">
-                <input
-                  className="input search-input"
-                  type="search"
-                  placeholder="Filtrar per títol, plataforma, regió, condició o gènere…"
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
-                  aria-label="Filtrar biblioteca pública"
-                />
+                <div className="search-control">
+                  <svg className="search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <circle cx="8.5" cy="8.5" r="5.25" stroke="currentColor" strokeWidth="1.5" />
+                    <path
+                      d="m12.5 12.5 4 4"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <input
+                    className="input search-input"
+                    type="search"
+                    placeholder="Filtrar per títol, plataforma, regió, condició o gènere…"
+                    value={filter}
+                    onChange={(event) => setFilter(event.target.value)}
+                    aria-label="Filtrar biblioteca pública"
+                  />
+                </div>
                 <LibrarySortControls
                   idPrefix="public-library"
                   sortBy={sortBy}
@@ -255,8 +275,21 @@ export function PublicLibrary({ slug }: { slug: string }) {
                 </div>
               ) : visible.length === 0 ? (
                 <div className="empty">
+                  <div className="empty-icon" aria-hidden="true">
+                    ⌕
+                  </div>
                   <h3 className="empty-title">Cap coincidència</h3>
-                  <p className="empty-text">Prova amb un altre text de cerca.</p>
+                  <p className="empty-text">Prova una altra cerca o una altra plataforma.</p>
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    onClick={() => {
+                      setFilter("");
+                      setPlatformFilter("all");
+                    }}
+                  >
+                    Neteja els filtres
+                  </button>
                 </div>
               ) : (
                 <div className="items-grid">

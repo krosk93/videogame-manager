@@ -3,6 +3,7 @@ import type { IScannerControls } from "@zxing/browser";
 import type { DecodeHintType } from "@zxing/library";
 
 interface Props {
+  id?: string;
   active: boolean;
   continuous?: boolean;
   onDetected: (code: string) => void | Promise<void>;
@@ -14,7 +15,7 @@ const CAMERA_ERROR =
 const SUCCESS_COOLDOWN_MS = 700;
 const DUPLICATE_WINDOW_MS = 3000;
 
-export function Scanner({ active, continuous = false, onDetected, onClose }: Props) {
+export function Scanner({ id, active, continuous = false, onDetected, onClose }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const callbackRef = useRef(onDetected);
   callbackRef.current = onDetected;
@@ -204,10 +205,20 @@ export function Scanner({ active, continuous = false, onDetected, onClose }: Pro
   if (!active) return null;
 
   return (
-    <div className="scanner">
+    <div id={id} className="scanner" role="region" aria-label="Escàner de codis de barres">
       <div className="scanner-frame">
-        <video ref={videoRef} className="scanner-video" muted playsInline />
-        <div className="scanner-line" aria-hidden="true" />
+        <video
+          ref={videoRef}
+          className="scanner-video"
+          muted
+          playsInline
+          aria-label="Vista de la càmera per escanejar codis"
+        />
+        <span className={`scanner-status ${error ? "error" : ""}`}>
+          <span aria-hidden="true" />
+          {error ? "Càmera no disponible" : "Càmera activa"}
+        </span>
+        {!error ? <div className="scanner-line" aria-hidden="true" /> : null}
       </div>
       {error ? (
         <p className="form-error" role="alert">
