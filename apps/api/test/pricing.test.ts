@@ -1,52 +1,30 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import {
   games,
   libraryItems,
   openDatabase,
-  priceQuotes,
   products,
   seedCatalog,
   users,
-  type Db,
   type LibraryItemRow,
 } from "@vgm/db";
-import type { GamePriceProvider, GamePriceQuote } from "@vgm/providers";
+import {
+  emptyQuotesSnapshot,
+  priceQuoteKey,
+  writeQuotesSnapshot,
+  type QuotesSnapshot,
+} from "@vgm/price-store";
 import {
   createPricingService,
   estimateQuoteValueCents,
 } from "../src/pricing";
 
-const DAY = 24 * 60 * 60 * 1000;
-
-class FakePriceProvider implements GamePriceProvider {
-  name = "pricecharting";
-  calls: Array<{ title: string; platform: string; region?: string | null; upc?: string | null }> = [];
-  quotes = new Map<string, GamePriceQuote | null>();
-  error: Error | null = null;
-
-  async lookup(input: { title: string; platform: string; region?: string | null; upc?: string | null }) {
-    this.calls.push(input);
-    if (this.error) throw this.error;
-    const key = `${input.title}|${input.platform}|${input.region ?? ""}`;
-    return this.quotes.get(key) ?? this.quotes.get("*") ?? null;
-  }
-}
-
-function quote(overrides: Partial<GamePriceQuote> = {}): GamePriceQuote {
-  return {
-    source: "pricecharting",
-    productId: "4654019",
-    productName: "Forspoken",
-    consoleName: "PAL Playstation 5",
-    loosePriceCents: 1200,
-    cibPriceCents: 2500,
-    newPriceCents: 5000,
-    currency: "USD",
-    ...overrides,
-  };
-}
+const NOW = "2026-12-20T12:00:00.000Z";
 
 function setup() {
   const { db, sqlite } = openDatabase(":memory:");
@@ -95,15 +73,42 @@ function setup() {
       updatedAt: nowIso,
     };
     db.insert(libraryItems).values(row).run();
-    return row;
+    return { row, game };
   };
 
   return { db, sqlite, userId, addItem };
 }
 
+function quoteSnapshot(
+  quote: Partial<QuotesSnapshot["quotes"][string]> & { gameId: string; platform: string; regionKey: string },
+  overrides: Partial<QuotesSnapshot> = {},
+): QuotesSnapshot {
+  const base = emptyQuotesSnapshot(true, "pricecharting", NOW);
+  const { gameId, platform, regionKey, ...quoteOverrides } = quote;
+  const key = priceQuoteKey(gameId, platform, regionKey);
+  base.quotes[key] = {
+    status: "matched",
+    productId: "4654019",
+    productName: "Forspoken",
+    consoleName: "PAL Playstation 5",
+    loosePriceCents: 1200,
+    cibPriceCents: 2500,
+    newPriceCents: 5000,
+    currency: "USD",
+    fetchedAt: NOW,
+    expiresAt: "2026-12-27T12:00:00.000Z",
+    updatedAt: NOW,
+    ...quoteOverrides,
+    gameId,
+    platform,
+    regionKey,
+  };
+  return { ...base, ...overrides };
+}
+
 describe("estimateQuoteValueCents", () => {
   const base = {
-    status: "matched",
+    status: "matched" as const,
     loosePriceCents: 1000,
     cibPriceCents: 2000,
     newPriceCents: 3000,
@@ -131,195 +136,170 @@ describe("estimateQuoteValueCents", () => {
   });
 });
 
-describe("pricing service", () => {
-  it("caches a quote for 7 days, then refreshes it and updates the valuation", async () => {
-    const { db, sqlite, userId, addItem } = setup();
-    try {
-      addItem({
-        gameName: "Forspoken",
-        platform: "PlayStation 5",
-        region: "PAL ES",
-        condition: "Molt bo",
-        productCode: "5021290092723",
-      });
-      const provider = new FakePriceProvider();
-      provider.quotes.set("Forspoken|PlayStation 5|PAL ES", quote());
-      let current = new Date("2026-12-20T12:00:00.000Z");
-      const service = createPricingService({
-        db,
-        provider,
-        ttlMs: 7 * DAY,
-        now: () => current,
-      });
+describe("read-only pricing service (shared scraper snapshot)", () => {
+  let dir: string;
+  let quotesFile: string;
+  let context: ReturnType<typeof setup>;
 
-      const first = service.getValuationForUser(userId);
-      expect(first).toMatchObject({
-        configured: true,
-        source: "pricecharting",
-        currency: "USD",
-        totalCents: 0,
-        totalPhysicalItems: 1,
-        valuedItems: 0,
-        unvaluedItems: 1,
-        pendingItems: 1,
-      });
-      await service.whenIdle();
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "vgm-pricing-"));
+    quotesFile = path.join(dir, "quotes.json");
+    context = setup();
+  });
 
-      const second = service.getValuationForUser(userId);
-      expect(second).toMatchObject({
-        totalCents: 2500,
-        valuedItems: 1,
-        unvaluedItems: 0,
-        pendingItems: 0,
-        updatedAt: "2026-12-20T12:00:00.000Z",
-      });
-      expect(provider.calls).toHaveLength(1);
-      expect(provider.calls[0]).toMatchObject({
-        title: "Forspoken",
-        platform: "PlayStation 5",
-        region: "PAL ES",
-        upc: "5021290092723",
-      });
+  afterEach(() => {
+    context.sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
 
-      current = new Date(current.getTime() + 6 * DAY);
-      expect(service.getValuationForUser(userId).pendingItems).toBe(0);
-      expect(provider.calls).toHaveLength(1);
+  it("reports disabled valuation when the shared snapshot is missing or not configured", () => {
+    const service = createPricingService({ db: context.db, quotesFile });
+    expect(service.getValuationForUser(context.userId)).toMatchObject({
+      configured: false,
+      totalCents: 0,
+      totalPhysicalItems: 0,
+      pendingItems: 0,
+    });
 
-      provider.quotes.set(
-        "Forspoken|PlayStation 5|PAL ES",
-        quote({ cibPriceCents: 2900 }),
-      );
-      current = new Date(current.getTime() + 2 * DAY);
-      const stale = service.getValuationForUser(userId);
-      expect(stale).toMatchObject({ totalCents: 2500, valuedItems: 1, pendingItems: 1 });
-      await service.whenIdle();
+    const { row } = context.addItem({ gameName: "Forspoken", platform: "PlayStation 5" });
+    expect(row.region).toBeNull();
+    writeQuotesSnapshot(quotesFile, emptyQuotesSnapshot(false, null, NOW));
+    expect(service.getValuationForUser(context.userId)).toMatchObject({
+      configured: false,
+      totalPhysicalItems: 1,
+      valuedItems: 0,
+      unvaluedItems: 1,
+      pendingItems: 0,
+    });
+  });
 
-      const refreshed = service.getValuationForUser(userId);
-      expect(refreshed).toMatchObject({ totalCents: 2900, valuedItems: 1, pendingItems: 0 });
-      expect(provider.calls).toHaveLength(2);
-
-      const stored = db.select().from(priceQuotes).all();
-      expect(stored).toHaveLength(1);
-      expect(stored[0]).toMatchObject({
+  it("computes valuations from shared quotes, counting duplicates and expired/missing items as pending", () => {
+    const first = context.addItem({
+      gameName: "Forspoken",
+      platform: "PlayStation 5",
+      region: "PAL ES",
+      condition: "Molt bo",
+    });
+    const second = context.addItem({
+      gameName: "Forspoken",
+      platform: "PlayStation 5",
+      region: "PAL ES",
+      condition: "Nou",
+    });
+    context.addItem({
+      gameName: "Forspoken",
+      platform: "PlayStation 5",
+      ownership: "digital",
+      condition: "Nou",
+    });
+    writeQuotesSnapshot(
+      quotesFile,
+      quoteSnapshot({
+        gameId: first.game.id,
         platform: "PlayStation 5",
         regionKey: "PAL",
-        status: "matched",
-        cibPriceCents: 2900,
-      });
-    } finally {
-      sqlite.close();
-    }
-  });
+      }),
+    );
 
-  it("caches not-found results, ignores digital items and can refresh all due quotes", async () => {
-    const { db, sqlite, userId, addItem } = setup();
-    try {
-      addItem({ gameName: "Forspoken", platform: "PlayStation 5", condition: "Bo" });
-      addItem({
-        gameName: "Forspoken",
+    const service = createPricingService({
+      db: context.db,
+      quotesFile,
+      now: () => new Date(NOW),
+    });
+    expect(service.getValuationForUser(context.userId)).toMatchObject({
+      configured: true,
+      source: "pricecharting",
+      currency: "USD",
+      totalCents: 2500 + 5000,
+      totalPhysicalItems: 2,
+      valuedItems: 2,
+      unvaluedItems: 0,
+      pendingItems: 0,
+      updatedAt: NOW,
+    });
+    expect(second.game.id).toBe(first.game.id);
+
+    // Expired quote stays valued but asks for refresh; not-found quote is unvalued.
+    writeQuotesSnapshot(
+      quotesFile,
+      quoteSnapshot(
+        {
+          gameId: first.game.id,
+          platform: "PlayStation 5",
+          regionKey: "PAL",
+          expiresAt: "2026-12-19T12:00:00.000Z",
+        },
+        { updatedAt: "2026-12-19T12:00:00.000Z" },
+      ),
+    );
+    expect(service.getValuationForUser(context.userId)).toMatchObject({
+      totalCents: 7500,
+      valuedItems: 2,
+      pendingItems: 2,
+    });
+
+    writeQuotesSnapshot(
+      quotesFile,
+      quoteSnapshot({
+        gameId: first.game.id,
         platform: "PlayStation 5",
-        ownership: "digital",
-        condition: "Nou",
-      });
-      const provider = new FakePriceProvider();
-      provider.quotes.set("*", null);
-      let current = new Date("2026-12-20T12:00:00.000Z");
-      const service = createPricingService({ db, provider, now: () => current });
-
-      expect(service.refreshAllDue()).toBe(1);
-      await service.whenIdle();
-      expect(provider.calls).toHaveLength(1);
-
-      const valuation = service.getValuationForUser(userId);
-      expect(valuation).toMatchObject({
-        totalPhysicalItems: 1,
-        valuedItems: 0,
-        unvaluedItems: 1,
-        pendingItems: 0,
-        totalCents: 0,
-      });
-
-      current = new Date(current.getTime() + 8 * DAY);
-      expect(service.getValuationForUser(userId).pendingItems).toBe(1);
-      await service.whenIdle();
-      expect(provider.calls).toHaveLength(2);
-    } finally {
-      sqlite.close();
-    }
+        regionKey: "PAL",
+        status: "not_found",
+        loosePriceCents: null,
+        cibPriceCents: null,
+        newPriceCents: null,
+      }),
+    );
+    expect(service.getValuationForUser(context.userId)).toMatchObject({
+      totalCents: 0,
+      valuedItems: 0,
+      unvaluedItems: 2,
+      pendingItems: 0,
+    });
   });
 
-  it("keeps the previous quote on provider failure and backs off before retrying", async () => {
-    const { db, sqlite, userId, addItem } = setup();
-    try {
-      addItem({
-        gameName: "Forspoken",
-        platform: "PlayStation 5",
-        region: "US",
-        condition: "Com nou",
-      });
-      const provider = new FakePriceProvider();
-      provider.quotes.set("Forspoken|PlayStation 5|US", quote({ cibPriceCents: 2000 }));
-      let current = new Date("2026-12-20T12:00:00.000Z");
-      const service = createPricingService({
-        db,
-        provider,
-        now: () => current,
-        failureBackoffMs: 60 * 60 * 1000,
-      });
+  it("lists deduplicated physical price targets (with UPC when available) for the scraper", () => {
+    context.addItem({
+      gameName: "Forspoken",
+      platform: "PlayStation 5",
+      region: "PAL ES",
+      condition: "Molt bo",
+    });
+    context.addItem({
+      gameName: "Forspoken",
+      platform: "PlayStation 5",
+      region: "PAL ES",
+      condition: "Bo",
+      productCode: "5021290092723",
+    });
+    context.addItem({
+      gameName: "Forspoken",
+      platform: "PlayStation 5",
+      ownership: "digital",
+    });
+    context.addItem({
+      gameName: "Gran Turismo",
+      platform: "PlayStation",
+      region: "US",
+    });
 
-      service.getValuationForUser(userId);
-      await service.whenIdle();
+    const service = createPricingService({ db: context.db, quotesFile });
+    const targets = service.getTargets();
+    expect(targets).toHaveLength(2);
 
-      current = new Date(current.getTime() + 8 * DAY);
-      provider.error = new Error("down");
-      expect(service.getValuationForUser(userId)).toMatchObject({
-        totalCents: 2000,
-        valuedItems: 1,
-        pendingItems: 1,
-      });
-      await service.whenIdle();
-      expect(provider.calls).toHaveLength(2);
-
-      // Backoff suppresses another request and the stale quote remains valued.
-      expect(service.getValuationForUser(userId)).toMatchObject({
-        totalCents: 2000,
-        pendingItems: 0,
-      });
-      expect(provider.calls).toHaveLength(2);
-
-      current = new Date(current.getTime() + 2 * 60 * 60 * 1000);
-      provider.error = null;
-      provider.quotes.set("Forspoken|PlayStation 5|US", quote({ cibPriceCents: 2600 }));
-      expect(service.getValuationForUser(userId).pendingItems).toBe(1);
-      await service.whenIdle();
-      expect(service.getValuationForUser(userId)).toMatchObject({
-        totalCents: 2600,
-        valuedItems: 1,
-        pendingItems: 0,
-      });
-      expect(provider.calls).toHaveLength(3);
-    } finally {
-      sqlite.close();
-    }
-  });
-
-  it("reports disabled pricing when no provider is configured", () => {
-    const { db, sqlite, userId, addItem } = setup();
-    try {
-      addItem({ gameName: "Forspoken", platform: "PlayStation 5", condition: "Bo" });
-      const service = createPricingService({ db });
-      expect(service.getValuationForUser(userId)).toMatchObject({
-        configured: false,
-        source: null,
-        totalCents: 0,
-        totalPhysicalItems: 1,
-        valuedItems: 0,
-        unvaluedItems: 1,
-        pendingItems: 0,
-      });
-      expect(service.refreshAllDue()).toBe(0);
-    } finally {
-      sqlite.close();
-    }
+    const forspoke = targets.find((target) => target.title === "Forspoken");
+    expect(forspoke).toMatchObject({
+      platform: "PlayStation 5",
+      region: "PAL ES",
+      regionKey: "PAL",
+      upc: "5021290092723",
+    });
+    const granTurismo = targets.find((target) => target.title === "Gran Turismo");
+    expect(granTurismo).toMatchObject({
+      platform: "PlayStation",
+      region: "US",
+      regionKey: "US",
+      upc: null,
+    });
   });
 });

@@ -237,42 +237,54 @@ Investigació de fonts (desembre 2026):
   Node 22 i llegeix directament la taula de resultats de
   `/search-products?q=<títol>+<plataforma>&type=prices`, que ja inclou títol, consola i
   preus loose/CIB/new. Reutilitza el navegador durant la tanda, tanca'l al cap de 2 min
-  d'inactivitat i espera 2,5 s entre cerques. A la imatge Docker de l'API s'inclouen
-  `chromium`, `xvfb` i `xauth`.
+  d'inactivitat i espera 2,5 s entre cerques.
 
-Com funciona a GameShelf:
+Arquitectura separada (contenidor `scraper` + volum compartit):
 
-- **Proveïdor** (`PRICE_SOURCE=auto` per defecte): si hi ha `PRICECHARTING_TOKEN` usa
-  l'API oficial; si no, usa el **scraper gratuït** sempre que trobi Chrome/Chromium.
-  Valors: `auto | scraper | api | off`.
+- **Contenidor `scraper`** (`apps/scraper`, imatge GHCR
+  `videogame-manager-scraper`): inclou Chromium + Xvfb + xauth. Cada 30 s (configurable)
+  demana a l'API la llista de jocs físics objectiu, comprova quines cotitzacions falten o
+  tenen més de **7 dies** i actualitza només aquestes. Escriu el snapshot de forma atòmica
+  (fitxer temporal + `rename`) després de cada joc. Els errors del proveïdor fan backoff
+  (60 min per defecte) i no sobreescriuen la cotització anterior.
+- **Volum compartit `price-data`**: muntat a `/data/prices` com a **`:ro` a l'API** i
+  **lectura/escriptura al `scraper`**. El fitxer és `/data/prices/quotes.json`
+  (`{ version, updatedAt, configured, source, quotes }`). L'API només el llegeix; el
+  scraper és l'únic escriptor.
+- **API de lectura**: `GET /internal/price-targets` (protegit amb
+  `Authorization: Bearer ${PRICE_INTERNAL_TOKEN}`) retorna els objectius únics de jocs
+  físics (títol, plataforma, regió, `regionKey`, UPC si n'hi ha). Els endpoints
+  `GET /library/valuation` i `GET /public/libraries/:slug/valuation` llegeixen el snapshot
+  compartit i retornen `{ configured, source, currency, totalCents, totalPhysicalItems,
+  valuedItems, unvaluedItems, pendingItems, updatedAt }`. Si el snapshot no existeix o el
+  scraper està aturat, retornen `configured: false` (la web privada ho indica i la pública
+  no mostra la targeta).
+- **Local sense Docker**: executa l'API (`pnpm dev:api`) i el scraper
+  (`pnpm --filter @vgm/scraper start`) amb el mateix `PRICE_QUOTES_FILE` (per defecte
+  `./data/prices/quotes.json`) i `PRICE_INTERNAL_TOKEN`.
+
+Com es calcula la valoració:
+
 - **Només jocs físics**: els digitals no entren al càlcul. Cada joc es busca per títol +
-  plataforma + regió (`PAL`/`JP`/`US`), prioritzant la variant regional de PriceCharting
-  (`PAL Playstation 5`, etc.).
+  plataforma + regió (`PAL`/`JP`/`US`), prioritzant la variant regional de PriceCharting.
 - **Aproximació per condició**: `Nou` → `new-price`; `Com nou`/`Molt bo`/`Bo` o sense
   condició → `cib-price`; `Acceptable` → `loose-price`, amb fallback a les altres
   tarifes. Els imports es mostren en **USD** tal com els retorna PriceCharting.
-- **Cache i refresc setmanal**: taula `price_quotes` (única per joc + plataforma + regió
-  PAL/JP/US, amb `loose/cib/new`, `fetched_at`, `expires_at` a 7 dies). Els no trobats
-  també es cachegen 7 dies; els errors del proveïdor no sobreescriuen la cotització
-  anterior i fan backoff. Un worker en segon pla posa en cua les cotitzacions
-  noves/caducades i el servidor comprova periòdicament (24 h per defecte) les que tenen
-  més de 7 dies, a més d'una passada al cap de 5 s d'arrencar.
-- **API**: `GET /library/valuation` i `GET /public/libraries/:slug/valuation` retornen
-  `{ configured, source, currency, totalCents, totalPhysicalItems, valuedItems,
-  unvaluedItems, pendingItems, updatedAt }`. Sense token ni Chrome, retornen
-  `configured: false`; la web privada ho indica i la pública no mostra la targeta.
-- **Web**: targeta **Valoració aproximada** a biblioteca privada i pública, amb total,
-  jocs valorats/pendents i data d'actualització; fa polling mentre `pendingItems > 0`.
+- **Cache i refresc setmanal**: cada cotització (i els `not_found`) porta `fetchedAt` i
+  `expiresAt` a 7 dies dins `quotes.json`; el scraper només refresca les caducades.
+- **Proveïdor** (`PRICE_SOURCE=auto` per defecte dins del scraper): si hi ha
+  `PRICECHARTING_TOKEN` usa l'API oficial; si no, el scraper gratuït amb
+  Chrome/Chromium. Valors: `auto | scraper | api | off`.
 
 Limitacions del scraper: depèn de les classes HTML de PriceCharting (`td.title`,
-`td.console`, `td.used_price`, `td.cib_price`, `td.new_price`); si la web canvia el
-layout caldrà ajustar-les. Cal Chrome/Chromium instal·lat (al Mac local s'auto-detecta;
-Docker ja el porta). El primer accés pot trigar ~5-10 s mentre Cloudflare valida el
-navegador; la resta de cerques de la tanda són més ràpides. En proves amb Docker Desktop
-+ Xvfb, Cloudflare no ha resolt el repte (es queda a «Just a moment»); en aquest entorn
-cal executar l'API amb Chrome real al amfitrió o configurar `PRICECHARTING_TOKEN`. Respecta
-els termes d'ús de PriceCharting i fes-ne un ús personal/raonable (una cerca per joc i
-refresc setmanal).
+`td.console`, `td.used_price`, `td.cib_price`, `td.new_price`); si la web canvia el layout
+caldrà ajustar-les. El primer accés pot trigar ~5-10 s mentre Cloudflare valida el
+navegador; la resta de cerques de la tanda són més ràpides. En proves amb Chrome real al
+macOS amfitrió funciona; en canvi, amb **Docker Desktop + Xvfb** Cloudflare no ha resolt el
+repte (es queda a «Just a moment»). Si el teu entorn Docker el bloqueja, caldrà un
+navegador amb sessió/display real o configurar `PRICECHARTING_TOKEN`. Respecta els termes
+d'ús de PriceCharting i fes-ne un ús personal/raonable (una cerca per joc i refresc
+setmanal).
 
 ## Estructura
 
@@ -282,12 +294,17 @@ apps/
     src/app.ts         Rutes HTTP i DTOs
     src/auth.ts        scrypt + cookie HttpOnly; hash SHA-256 del token a la BD
     src/catalog.ts     Lookup cache-first, single-flight, alta manual
-    src/pricing.ts     Cotitzacions cachejades 7 dies, cua rate-limited i valoració
-    src/pricechartingScraper.ts  Scraper gratuït via Chrome CDP (sense API token)
+    src/pricing.ts     Lectura del snapshot compartit, valoració i objectius
     src/config.ts      Configuració i càrrega opcional de .env
+  scraper/             Servei de cotitzacions (Chrome/Chromium + Xvfb)
+    src/index.ts       Bucle de polling a l'API i escriptura del snapshot
+    src/worker.ts      Cicle de refresc, TTL 7 dies, not-found i backoff
+    src/pricechartingScraper.ts  Scraper gratuït via Chrome CDP
+    src/providers.ts   auto (API amb token o scraper) | scraper | api | off
   web/                 React + Vite
     src/components/    AuthScreen, Dashboard, AddGame, Scanner, Library
 packages/
+  price-store/         Format i lectura/escriptura atòmica de quotes.json
   db/                  Schema Drizzle, SQL de migració, seed, obertura SQLite
   launchbox/           Importador XML→SQLite, provider offline i CLI de sincronització
   providers/           Normalització GTIN, proveïdors EAN, IGDB, tipus de metadata
@@ -307,7 +324,6 @@ packages/
   de propietat)
 - `title_codes` (codi de títol normalitzat → joc, plataforma, regió, font) i `title_code_misses`
   (cache negativa de codis de títol)
-- `price_quotes` (cotització PriceCharting per joc + plataforma + regió: preus loose/CIB/new en centaus, estat matched/not_found, `fetched_at`/`expires_at` a 7 dies)
 - `lookup_cache` (resultats positius i negatius per GTIN)
 - `external_accounts` (preparada per Steam/GOG/Epic/consola; encara sense OAuth)
 
@@ -325,14 +341,18 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 | `NEGATIVE_CACHE_TTL_DAYS` | `7` | TTL dels `not_found` |
 | `UPCITEMDB_ENABLED` | `1` | `0` per desactivar el proveïdor extern |
 | `TITLESCREEN_ENABLED` | `1` | `0` per desactivar la resolució de codis de títol amb Title Screen |
+| `PRICE_QUOTES_FILE` | `./data/prices/quotes.json` (local) / `/data/prices/quotes.json` (Docker) | Snapshot compartit: l'API el llegeix i el scraper l'escriu |
+| `PRICE_INTERNAL_TOKEN` | `local-price-scraper` | Secret Bearer entre l'API i el scraper; canvia'l en producció |
+| `API_BASE_URL` | `http://127.0.0.1:3001` (scraper) / `http://api:3001` (compose) | URL interna on el scraper demana `/internal/price-targets` |
 | `PRICE_SOURCE` | `auto` | `auto` (API si hi ha token, si no scraper) \| `scraper` \| `api` \| `off` |
 | `PRICECHARTING_TOKEN` | buit | Opcional: token de l'API oficial de PriceCharting; no cal per al scraper |
 | `PRICE_SCRAPER_CHROME_PATH` | auto | Ruta a Chrome/Chromium (`CHROME_PATH` també s'accepta) |
 | `PRICE_SCRAPER_HEADLESS` | `0` | `1` per headless (Cloudflare sovint el bloqueja); `0` = Chrome real fora de pantalla |
 | `PRICE_SCRAPER_TIMEOUT_MS` | `45000` | Temps màxim d'espera del repte Cloudflare/càrrega |
 | `PRICE_SCRAPER_MIN_INTERVAL_MS` | `2500` | Pausa mínima entre cerques |
+| `PRICE_SCRAPER_POLL_SECONDS` | `30` | Cada quant el scraper consulta objectius nous/caducats a l'API |
+| `PRICE_SCRAPER_FAILURE_BACKOFF_MINUTES` | `60` | Espera després d'un error del proveïdor per a un joc |
 | `PRICE_REFRESH_DAYS` | `7` | Caducitat de les cotitzacions (refresc setmanal) |
-| `PRICE_REFRESH_INTERVAL_HOURS` | `24` | Cada quant es comprova si hi ha cotitzacions caducades (el refresc real és setmanal per TTL) |
 | `BARCODE_REPORT_API_KEY` | — | Barcode Report v2 (opcional; 100 lookups/mes gratis) |
 | `VAULT_API_KEY` | — | Vault / games.directory (opcional; 6/min gratis) |
 | `EAN_SEARCH_TOKEN` | — | EAN-Search (opcional; de pagament) |
@@ -464,15 +484,16 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 - `packages/launchbox`: 5 tests (importació XML→SQLite, noms alternatius, preferència de
   plataforma, Stripping d'edició, cerca parcial per prefix/subcadena, tria de portada per
   regió, DB absent i recompte de títols per plataforma canònica).
-- `apps/api`: 38 tests (31 d'integració + 5 de preus + 2 del parser del scraper): auth amb cookie HttpOnly i rebuig de Bearer/query
+- `apps/scraper`: 5 tests (parser de preus, cicle de refresc TTL 7 dies, not-found, backoff i snapshot atòmic).
+- `apps/api`: 35 tests (31 d'integració + 4 de preus): auth amb cookie HttpOnly i rebuig de Bearer/query
   token, multi-usuari, cache-first, cache negativa, alta manual, prioritat LaunchBox →
   IGDB, fallback IGDB, IGDB caigut, cerca IGDB, cerca per nom amb prioritat/fallback,
   alta per metadata a biblioteca i desitjos, edició de títol amb recerca de metadata
   LaunchBox/IGDB/Cap, lookup/cache/cerca/alta de codis de títol (SLES-53044) i alta
   manual de serials, normalització de plataformes i migració de valors antics, regió dels
   jocs físics (alta, edició i rebuig en digital), `platformTotals` de LaunchBox,
-  valoració amb cache TTL de 7 dies/refresc/not-found/fallades, parser de preus del
-  scraper, desitjos agrupats/moguts/duplicats/convertits, compartició pública i privadesa).
+  valoració de només lectura des del snapshot compartit, objectius interns del scraper,
+  desitjos agrupats/moguts/duplicats/convertits, compartició pública i privadesa).
 - Verificat manualment: `pnpm launchbox:sync` (194.147 jocs / 72.542 àlies / 376.591
   portades), consultes reals de LaunchBox per als 5 codis seed, portades 200 al CDN,
   lookup de `5030917245886` amb enriquiment LaunchBox, i flux real de desitjos +
@@ -481,10 +502,12 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 
 ## Docker i producció
 
-Hi ha dues imatges publicades a GHCR pel workflow de GitHub Actions:
+Hi ha tres imatges publicades a GHCR pel workflow de GitHub Actions:
 
 - `ghcr.io/krosk93/videogame-manager-api` (API Fastify; rutes a l'arrel; usuari `node`,
-  healthcheck `/health`, porta interna 3001).
+  healthcheck `/health`, porta interna 3001; munta `price-data` en **només lectura**).
+- `ghcr.io/krosk93/videogame-manager-scraper` (Node + Chromium + Xvfb; demana els
+  objectius a l'API, scrapeja PriceCharting i escriu `quotes.json` al volum `price-data`).
 - `ghcr.io/krosk93/videogame-manager-web` (Nginx només estàtic: build de Vite + fallback
   SPA per `/u/:slug`, porta interna 8080). **No fa proxy de l'API.**
 
@@ -503,6 +526,10 @@ docker compose up -d
   - `/*` → `http://127.0.0.1:8080` (estàtic).
 - Dades persistents al volum `app-data` muntat a `/data`: `videogames.db`,
   `launchbox/launchbox.db` i `launchbox/Metadata.zip`.
+- Volum compartit `price-data` muntat a `/data/prices`: **`:ro` al contenidor `api`** i
+  lectura/escriptura al contenidor `scraper` (`/data/prices/quotes.json`). El `scraper`
+  espera que l'API estigui `healthy` i li demana els objectius cada 30 s amb
+  `PRICE_INTERNAL_TOKEN`; l'API només llegeix el snapshot per calcular les valoracions.
 - **Primer arrencada**: l'entrypoint de l'API descarrega `Metadata.zip` (~107 MB) i
   importa el catàleg LaunchBox dins el volum (~1–2 min). És best-effort: si falla,
   l'API arrenca igualment. Posa `LAUNCHBOX_AUTO_SYNC=0` per saltar-ho; per refrescar el
@@ -540,7 +567,7 @@ docker compose up -d
 - **Sense baixar imatges de GHCR** (desenvolupament o servidor amb codi): `docker compose up -d --build`.
 - `docker compose up -d` amb imatges locals existents no torna a construir; usa
   `docker compose pull` per actualitzar o `IMAGE_TAG=<tag>` per fixar una versió.
-- Salut: `docker compose ps` mostra `healthy`; logs: `docker compose logs -f api web`.
+- Salut: `docker compose ps` mostra `healthy`; logs: `docker compose logs -f api scraper web`.
 - Seguretat de la imatge web: Nginx amb `server_tokens off`, CSP (només imatges de
   LaunchBox/IGDB i estils inline necessaris), `X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy` i `Permissions-Policy` (càmera per a l'escàner). L'API corre com a
@@ -591,7 +618,7 @@ bundle. Per defecte és **`/api`**, o sigui que les peticions són `/api/auth/lo
 ### GitHub Actions
 
 `.github/workflows/docker-publish.yml` s'executa en `push` a `main`, tags `v*`,
-`pull_request` i manualment. Matriu amb `api` i `web`:
+`pull_request` i manualment. Matriu amb `api`, `scraper` i `web`:
 
 1. `docker/setup-buildx-action`
 2. `docker/login-action` a `ghcr.io` (només fora de PRs; `GITHUB_TOKEN` amb
@@ -604,7 +631,7 @@ bundle. Per defecte és **`/api`**, o sigui que les peticions són `/api/auth/lo
 ### Notificació post-publicació (webhook)
 
 **Opció A — recomanada: job `notify` del mateix workflow.** Quan la matriu
-`build-and-push` (API + web) acaba correctament i no és una PR, el job `notify` fa un
+`build-and-push` (API + scraper + web) acaba correctament i no és una PR, el job `notify` fa un
 `POST` JSON a la URL indicada amb els tags publicats. Si la variable no existeix,
 s'omet sense fallar.
 
@@ -629,7 +656,8 @@ Payload:
   "tag": "latest",
   "images": [
     { "name": "api", "image": "ghcr.io/krosk93/videogame-manager-api:latest", "sha_image": "ghcr.io/krosk93/videogame-manager-api:sha-<7-chars>" },
-    { "name": "web", "image": "ghcr.io/krosk93/videogame-manager-web:latest", "sha_image": "ghcr.io/krosk93/videogame-manager-web:sha-<7-chars>" }
+    { "name": "web", "image": "ghcr.io/krosk93/videogame-manager-web:latest", "sha_image": "ghcr.io/krosk93/videogame-manager-web:sha-<7-chars>" },
+    { "name": "scraper", "image": "ghcr.io/krosk93/videogame-manager-scraper:latest", "sha_image": "ghcr.io/krosk93/videogame-manager-scraper:sha-<7-chars>" }
   ]
 }
 ```

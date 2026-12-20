@@ -15,6 +15,7 @@
     "@fastify/cors": "11.4.3",
     "@vgm/db": "workspace:*",
     "@vgm/launchbox": "workspace:*",
+    "@vgm/price-store": "workspace:*",
     "@vgm/providers": "workspace:*",
     "drizzle-orm": "0.45.4",
     "fastify": "5.12.10"

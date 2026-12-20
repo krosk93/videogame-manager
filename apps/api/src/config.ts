@@ -34,6 +34,13 @@ const launchboxDbPath = rawLaunchboxPath
     : path.resolve(projectRoot, rawLaunchboxPath)
   : path.join(projectRoot, "data", "launchbox", "launchbox.db");
 
+const rawQuotesFile = process.env.PRICE_QUOTES_FILE;
+const priceQuotesFile = rawQuotesFile
+  ? path.isAbsolute(rawQuotesFile)
+    ? rawQuotesFile
+    : path.resolve(projectRoot, rawQuotesFile)
+  : path.join(projectRoot, "data", "prices", "quotes.json");
+
 const rawCoverRegion = process.env.LAUNCHBOX_COVER_REGION;
 const launchboxCoverRegion: "es" | "eu" | "us" | "jp" =
   rawCoverRegion === "eu" || rawCoverRegion === "us" || rawCoverRegion === "jp"
@@ -67,16 +74,10 @@ export const config = {
   // Title Screen API for publisher/disc serial codes (SLES-53044…). Free, no key.
   titleScreenEnabled: bool(process.env.TITLESCREEN_ENABLED, true),
 
-  // Approximate valuations: scraper by default, optional PriceCharting API token.
-  priceSource: (process.env.PRICE_SOURCE ?? "auto").trim().toLowerCase(),
-  priceChartingToken: env("PRICECHARTING_TOKEN"),
-  priceScraperChromePath:
-    env("PRICE_SCRAPER_CHROME_PATH") ?? env("CHROME_PATH"),
-  priceScraperHeadless: bool(process.env.PRICE_SCRAPER_HEADLESS, false),
-  priceScraperTimeoutMs: Number(process.env.PRICE_SCRAPER_TIMEOUT_MS ?? 45_000),
-  priceScraperMinIntervalMs: Number(process.env.PRICE_SCRAPER_MIN_INTERVAL_MS ?? 2_500),
-  priceRefreshDays: Number(process.env.PRICE_REFRESH_DAYS ?? 7),
-  priceRefreshIntervalHours: Number(process.env.PRICE_REFRESH_INTERVAL_HOURS ?? 24),
+  // Approximate valuations: API only reads the shared snapshot written by the
+  // scraper container (mounted read-only) and exposes internal target list.
+  priceQuotesFile,
+  priceInternalToken: env("PRICE_INTERNAL_TOKEN") ?? "local-price-scraper",
 
   // Offline LaunchBox catalog (priority metadata source when the DB exists).
   launchboxDbPath,

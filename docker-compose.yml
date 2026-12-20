@@ -32,8 +32,12 @@ services:
       BARCODE_LOOKUP_API_KEY: ${BARCODE_LOOKUP_API_KEY:-}
       IGDB_CLIENT_ID: ${IGDB_CLIENT_ID:-}
       IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET:-}
+      # Shared price quotes volume (read-only here; written by the scraper service).
+      PRICE_QUOTES_FILE: /data/prices/quotes.json
+      PRICE_INTERNAL_TOKEN: ${PRICE_INTERNAL_TOKEN:-local-price-scraper}
     volumes:
       - app-data:/data
+      - price-data:/data/prices:ro
     ports:
       # Publish the API on loopback so the host reverse proxy can route
       # /api/* -> http://127.0.0.1:3001/* (stripping the /api prefix).
@@ -52,6 +56,42 @@ services:
       timeout: 5s
       retries: 10
       start_period: 180s
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  scraper:
+    image: ghcr.io/krosk93/videogame-manager-scraper:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: apps/scraper/Dockerfile
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    environment:
+      API_BASE_URL: http://api:3001
+      PRICE_INTERNAL_TOKEN: ${PRICE_INTERNAL_TOKEN:-local-price-scraper}
+      PRICE_QUOTES_FILE: /data/prices/quotes.json
+      # auto = official PriceCharting API if PRICECHARTING_TOKEN is set, otherwise
+      # the free Chrome/Chromium scraper. Values: auto | scraper | api | off.
+      PRICE_SOURCE: ${PRICE_SOURCE:-auto}
+      PRICECHARTING_TOKEN: ${PRICECHARTING_TOKEN:-}
+      PRICE_SCRAPER_CHROME_PATH: ${PRICE_SCRAPER_CHROME_PATH:-}
+      PRICE_SCRAPER_HEADLESS: ${PRICE_SCRAPER_HEADLESS:-0}
+      PRICE_SCRAPER_TIMEOUT_MS: ${PRICE_SCRAPER_TIMEOUT_MS:-45000}
+      PRICE_SCRAPER_MIN_INTERVAL_MS: ${PRICE_SCRAPER_MIN_INTERVAL_MS:-2500}
+      PRICE_SCRAPER_POLL_SECONDS: ${PRICE_SCRAPER_POLL_SECONDS:-30}
+      PRICE_REFRESH_DAYS: ${PRICE_REFRESH_DAYS:-7}
+      PRICE_SCRAPER_FAILURE_BACKOFF_MINUTES: ${PRICE_SCRAPER_FAILURE_BACKOFF_MINUTES:-60}
+    volumes:
+      - price-data:/data/prices
+    depends_on:
+      api:
+        condition: service_healthy
     security_opt:
       - no-new-privileges:true
     logging:
@@ -90,3 +130,4 @@ services:
 
 volumes:
   app-data:
+  price-data:

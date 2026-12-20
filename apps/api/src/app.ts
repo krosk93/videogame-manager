@@ -35,7 +35,6 @@ import {
   type BarcodeProvider,
   type GameMetadata,
   type GameMetadataProvider,
-  type GamePriceProvider,
   type TitleCodeProvider,
 } from "@vgm/providers";
 import {
@@ -49,10 +48,7 @@ import {
   setSessionCookie,
   verifyPassword,
 } from "./auth";
-import {
-  createPricingService,
-  type PricingService,
-} from "./pricing";
+import { createPricingService } from "./pricing";
 import {
   createCatalogService,
   type LookupOutcome,
@@ -87,12 +83,10 @@ export interface BuildAppOptions {
   metadataProviders?: GameMetadataProvider[];
   /** LaunchBox distinct-title totals per canonical platform. */
   platformCatalog?: PlatformCatalog;
-  /** Optional pre-built pricing service (used by the server scheduler). */
-  pricing?: PricingService;
-  /** Optional PriceCharting-like provider for valuations. */
-  priceProvider?: GamePriceProvider;
-  /** How long price quotes are trusted (default 7 days). */
-  priceTtlMs?: number;
+  /** Shared quotes snapshot written by the scraper container (read-only here). */
+  priceQuotesFile?: string;
+  /** Bearer token protecting GET /internal/price-targets. */
+  priceInternalToken?: string;
   titleCodeProvider?: TitleCodeProvider;
   logger?: FastifyServerOptions["logger"];
   negativeCacheTtlMs?: number;
@@ -388,13 +382,11 @@ export function buildApp(options: BuildAppOptions) {
     }
   }
 
-  const pricing =
-    options.pricing ??
-    createPricingService({
-      db,
-      provider: options.priceProvider,
-      ttlMs: options.priceTtlMs,
-    });
+  const pricing = createPricingService({
+    db,
+    quotesFile: options.priceQuotesFile ?? "data/prices/quotes.json",
+  });
+  const priceInternalToken = options.priceInternalToken?.trim() ?? "";
 
   function findPublicLibraryOwner(slug: string) {
     return (
@@ -548,6 +540,19 @@ export function buildApp(options: BuildAppOptions) {
   }
 
   app.get("/health", async () => ({ ok: true }));
+
+  // Internal endpoint consumed by the scraper container to know which physical
+  // games need quotes. Protected by a shared bearer token.
+  app.get("/internal/price-targets", async (request, reply) => {
+    if (!priceInternalToken) {
+      return reply.code(404).send({ error: "NOT_FOUND", message: "Endpoint no disponible" });
+    }
+    const authorization = request.headers.authorization;
+    if (authorization !== `Bearer ${priceInternalToken}`) {
+      return reply.code(401).send({ error: "UNAUTHORIZED", message: "Token intern no vàlid" });
+    }
+    return { targets: pricing.getTargets() };
+  });
 
   // ---------------------------------------------------------------------------
   // Auth

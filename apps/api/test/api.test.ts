@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { libraryItems, openDatabase, seedCatalog, type Db } from "@vgm/db";
@@ -7,14 +10,17 @@ import {
   type GameMetadata,
   type GameMetadataProvider,
   type GameMetadataSearchOptions,
-  type GamePriceProvider,
-  type GamePriceQuote,
   type NormalizedCode,
   type ProviderResult,
   type TitleCodeLookupResult,
   type TitleCodeProvider,
 } from "@vgm/providers";
 import type { PlatformCatalog } from "@vgm/launchbox";
+import {
+  emptyQuotesSnapshot,
+  priceQuoteKey,
+  writeQuotesSnapshot,
+} from "@vgm/price-store";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app";
 import { normalizeStoredPlatforms } from "../src/catalog";
@@ -54,26 +60,6 @@ class FakeMetadataProvider implements GameMetadataProvider {
   }
 }
 
-class FakePriceProvider implements GamePriceProvider {
-  name = "pricecharting";
-  calls: Array<{ title: string; platform: string; region?: string | null; upc?: string | null }> = [];
-  quote: GamePriceQuote | null = {
-    source: "pricecharting",
-    productId: "4654019",
-    productName: "Forspoken",
-    consoleName: "PAL Playstation 5",
-    loosePriceCents: 1200,
-    cibPriceCents: 2500,
-    newPriceCents: 5000,
-    currency: "USD",
-  };
-
-  async lookup(input: { title: string; platform: string; region?: string | null; upc?: string | null }) {
-    this.calls.push(input);
-    return this.quote;
-  }
-}
-
 class FakeTitleCodeProvider implements TitleCodeProvider {
   name = "titlescreen";
   calls: string[] = [];
@@ -101,7 +87,8 @@ async function createCtx(
     metadataProviders?: FakeMetadataProvider[];
     titleCodeProvider?: TitleCodeProvider;
     platformCatalog?: PlatformCatalog;
-    priceProvider?: GamePriceProvider;
+    priceQuotesFile?: string;
+    priceInternalToken?: string;
   } = {},
 ): Promise<Ctx> {
   const provider = new FakeProvider();
@@ -114,7 +101,10 @@ async function createCtx(
     metadataProviders,
     titleCodeProvider: options.titleCodeProvider,
     platformCatalog: options.platformCatalog,
-    priceProvider: options.priceProvider,
+    priceQuotesFile:
+      options.priceQuotesFile ??
+      path.join(os.tmpdir(), `vgm-test-quotes-${Date.now()}-${Math.random()}.json`),
+    priceInternalToken: options.priceInternalToken ?? "test-internal-token",
     negativeCacheTtlMs: 60_000,
     enrichmentRetryMs: 60_000,
   });
@@ -1644,9 +1634,13 @@ describe("API", () => {
   });
 
   describe("library valuation", () => {
-    it("returns approximate physical-library valuation and public valuation", async () => {
-      const priceProvider = new FakePriceProvider();
-      const local = await createCtx({ priceProvider });
+    it("reads shared snapshot quotes, serves public valuation and exposes internal targets", async () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), "vgm-api-valuation-"));
+      const quotesFile = path.join(dir, "quotes.json");
+      const local = await createCtx({
+        priceQuotesFile: quotesFile,
+        priceInternalToken: "test-internal-token",
+      });
       try {
         const unauth = await local.app.inject({ method: "GET", url: "/library/valuation" });
         expect(unauth.statusCode).toBe(401);
@@ -1665,6 +1659,7 @@ describe("API", () => {
           },
         });
         expect(physical.statusCode).toBe(201);
+        const physicalGameId = physical.json().item.game.id as string;
         const digital = await local.app.inject({
           method: "POST",
           url: "/library/items/manual",
@@ -1678,48 +1673,59 @@ describe("API", () => {
         });
         expect(digital.statusCode).toBe(201);
 
-        const first = await local.app.inject({
+        // No snapshot yet -> pricing service not connected.
+        const disabled = await local.app.inject({
           method: "GET",
           url: "/library/valuation",
           headers: auth(token),
         });
-        expect(first.statusCode).toBe(200);
-        expect(first.json()).toMatchObject({
+        expect(disabled.statusCode).toBe(200);
+        expect(disabled.json()).toMatchObject({
+          configured: false,
+          totalPhysicalItems: 1,
+          pendingItems: 0,
+        });
+
+        const snapshot = emptyQuotesSnapshot(
+          true,
+          "pricecharting",
+          "2026-12-20T12:00:00.000Z",
+        );
+        snapshot.quotes[priceQuoteKey(physicalGameId, "PlayStation 5", "PAL")] = {
+          gameId: physicalGameId,
+          platform: "PlayStation 5",
+          regionKey: "PAL",
+          status: "matched",
+          productId: "4949976",
+          productName: "Forspoken",
+          consoleName: "PAL Playstation 5",
+          loosePriceCents: 550,
+          cibPriceCents: 741,
+          newPriceCents: 1046,
+          currency: "USD",
+          fetchedAt: "2026-12-20T12:00:00.000Z",
+          expiresAt: "2026-12-27T12:00:00.000Z",
+          updatedAt: "2026-12-20T12:00:00.000Z",
+        };
+        writeQuotesSnapshot(quotesFile, snapshot);
+
+        const valued = await local.app.inject({
+          method: "GET",
+          url: "/library/valuation",
+          headers: auth(token),
+        });
+        expect(valued.statusCode).toBe(200);
+        expect(valued.json()).toMatchObject({
           configured: true,
           source: "pricecharting",
           currency: "USD",
+          totalCents: 741,
           totalPhysicalItems: 1,
-          pendingItems: 1,
-        });
-
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        const second = await local.app.inject({
-          method: "GET",
-          url: "/library/valuation",
-          headers: auth(token),
-        });
-        expect(second.statusCode).toBe(200);
-        expect(second.json()).toMatchObject({
-          totalCents: 2500,
           valuedItems: 1,
           unvaluedItems: 0,
           pendingItems: 0,
-           totalPhysicalItems: 1,
+          updatedAt: "2026-12-20T12:00:00.000Z",
         });
-        expect(priceProvider.calls).toHaveLength(1);
-        expect(priceProvider.calls[0]).toMatchObject({
-          title: "Forspoken",
-          platform: "PlayStation 5",
-          region: "PAL ES",
-        });
-
-        const third = await local.app.inject({
-          method: "GET",
-          url: "/library/valuation",
-          headers: auth(token),
-        });
-        expect(third.json().totalCents).toBe(2500);
-        expect(priceProvider.calls).toHaveLength(1);
 
         const share = await local.app.inject({
           method: "PUT",
@@ -1734,7 +1740,7 @@ describe("API", () => {
         });
         expect(publicValuation.statusCode).toBe(200);
         expect(publicValuation.json()).toMatchObject({
-          totalCents: 2500,
+          totalCents: 741,
           valuedItems: 1,
           totalPhysicalItems: 1,
         });
@@ -1743,13 +1749,41 @@ describe("API", () => {
           url: "/public/libraries/does-not-exist/valuation",
         });
         expect(unknown.statusCode).toBe(404);
+
+        // Internal target list used by the scraper container.
+        const noToken = await local.app.inject({
+          method: "GET",
+          url: "/internal/price-targets",
+        });
+        expect(noToken.statusCode).toBe(401);
+        const wrongToken = await local.app.inject({
+          method: "GET",
+          url: "/internal/price-targets",
+          headers: { authorization: "Bearer wrong" },
+        });
+        expect(wrongToken.statusCode).toBe(401);
+        const targets = await local.app.inject({
+          method: "GET",
+          url: "/internal/price-targets",
+          headers: { authorization: "Bearer test-internal-token" },
+        });
+        expect(targets.statusCode).toBe(200);
+        expect(targets.json().targets).toHaveLength(1);
+        expect(targets.json().targets[0]).toMatchObject({
+          gameId: physicalGameId,
+          title: "Forspoken",
+          platform: "PlayStation 5",
+          region: "PAL ES",
+          regionKey: "PAL",
+        });
       } finally {
         await local.app.close();
         local.sqlite.close();
+        rmSync(dir, { recursive: true, force: true });
       }
     });
 
-    it("reports pricing as not configured when no price provider is set", async () => {
+    it("reports pricing as not configured when no shared snapshot exists", async () => {
       const { app } = ctx;
       const { token } = await register(app);
       const res = await app.inject({

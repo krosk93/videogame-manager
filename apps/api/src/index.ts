@@ -3,12 +3,10 @@ import { openDatabase, seedCatalog } from "@vgm/db";
 import { buildApp } from "./app";
 import { normalizeStoredPlatforms } from "./catalog";
 import { config } from "./config";
-import { createPricingService } from "./pricing";
 import {
   buildBarcodeProviders,
   buildMetadataProviders,
   buildPlatformCatalog,
-  buildPriceProvider,
   buildTitleCodeProvider,
 } from "./providers";
 
@@ -19,12 +17,6 @@ normalizeStoredPlatforms(db);
 const providers = buildBarcodeProviders();
 const metadataProviders = buildMetadataProviders();
 const platformCatalog = buildPlatformCatalog();
-const priceProvider = buildPriceProvider();
-const pricing = createPricingService({
-  db,
-  provider: priceProvider,
-  ttlMs: config.priceRefreshDays * 24 * 60 * 60 * 1000,
-});
 const titleCodeProvider = buildTitleCodeProvider();
 
 const app = buildApp({
@@ -32,7 +24,8 @@ const app = buildApp({
   providers,
   metadataProviders,
   platformCatalog,
-  pricing,
+  priceQuotesFile: config.priceQuotesFile,
+  priceInternalToken: config.priceInternalToken,
   titleCodeProvider,
   logger: {
     level: "info",
@@ -62,14 +55,8 @@ const app = buildApp({
   cookieSecure: config.cookieSecure,
 });
 
-let priceRefreshTimer: NodeJS.Timeout | null = null;
-let priceRefreshStartupTimer: NodeJS.Timeout | null = null;
-
 async function shutdown(signal: string) {
-  if (priceRefreshTimer) clearInterval(priceRefreshTimer);
-  if (priceRefreshStartupTimer) clearTimeout(priceRefreshStartupTimer);
   app.log.info({ signal }, "Tancant API");
-  await priceProvider?.close?.();
   await app.close();
   sqlite.close();
   process.exit(0);
@@ -85,28 +72,11 @@ try {
       database: config.databasePath,
       barcodeProviders: providers.map((provider) => provider.name),
       metadataProviders: metadataProviders.map((provider) => provider.name),
-      priceProvider: priceProvider?.name ?? null,
       titleCodeProvider: titleCodeProvider?.name ?? null,
+      priceQuotesFile: config.priceQuotesFile,
     },
     "API a punt",
   );
-
-  if (priceProvider) {
-    const refreshQuotes = () => {
-      const queued = pricing.refreshAllDue();
-      if (queued > 0) {
-        app.log.info({ quotes: queued }, "Cotitzacions pendents d'actualitzar en segon pla");
-      }
-    };
-    const intervalHours = Number.isFinite(config.priceRefreshIntervalHours)
-      ? Math.max(1, config.priceRefreshIntervalHours)
-      : 24;
-    // Check due (7-day TTL) quotes shortly after startup and periodically afterwards.
-    priceRefreshStartupTimer = setTimeout(refreshQuotes, 5_000);
-    priceRefreshStartupTimer.unref();
-    priceRefreshTimer = setInterval(refreshQuotes, intervalHours * 60 * 60 * 1000);
-    priceRefreshTimer.unref();
-  }
 } catch (error) {
   app.log.error(error);
   sqlite.close();
