@@ -125,6 +125,29 @@ export function migrate(sqlite: Database.Database): void {
       expires_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS price_quotes (
+      id TEXT PRIMARY KEY,
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      platform TEXT NOT NULL,
+      region_key TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'matched',
+      product_id TEXT,
+      product_name TEXT,
+      console_name TEXT,
+      loose_price_cents INTEGER,
+      cib_price_cents INTEGER,
+      new_price_cents INTEGER,
+      currency TEXT NOT NULL DEFAULT 'USD',
+      raw TEXT,
+      fetched_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_price_quotes_game_platform_region
+      ON price_quotes(game_id, platform, region_key);
+    CREATE INDEX IF NOT EXISTS idx_price_quotes_expires ON price_quotes(expires_at);
+
     CREATE TABLE IF NOT EXISTS external_accounts (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

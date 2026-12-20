@@ -156,6 +156,39 @@ export const lookupCache = sqliteTable("lookup_cache", {
   expiresAt: text("expires_at"),
 });
 
+export const priceQuotes = sqliteTable(
+  "price_quotes",
+  {
+    id: text("id").primaryKey(),
+    gameId: text("game_id")
+      .notNull()
+      .references(() => games.id, { onDelete: "cascade" }),
+    platform: text("platform").notNull(),
+    regionKey: text("region_key").notNull().default(""),
+    source: text("source").notNull(),
+    status: text("status").notNull().default("matched"),
+    productId: text("product_id"),
+    productName: text("product_name"),
+    consoleName: text("console_name"),
+    loosePriceCents: integer("loose_price_cents"),
+    cibPriceCents: integer("cib_price_cents"),
+    newPriceCents: integer("new_price_cents"),
+    currency: text("currency").notNull().default("USD"),
+    raw: text("raw"),
+    fetchedAt: text("fetched_at").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_price_quotes_game_platform_region").on(
+      table.gameId,
+      table.platform,
+      table.regionKey,
+    ),
+    index("idx_price_quotes_expires").on(table.expiresAt),
+  ],
+);
+
 export const externalAccounts = sqliteTable(
   "external_accounts",
   {
@@ -179,4 +212,5 @@ export type ProductRow = typeof products.$inferSelect;
 export type LibraryItemRow = typeof libraryItems.$inferSelect;
 export type WishlistItemRow = typeof wishlistItems.$inferSelect;
 export type TitleCodeRow = typeof titleCodes.$inferSelect;
+export type PriceQuoteRow = typeof priceQuotes.$inferSelect;
 export type LookupCacheRow = typeof lookupCache.$inferSelect;

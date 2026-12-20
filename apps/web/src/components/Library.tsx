@@ -11,6 +11,7 @@ import { computePlatformStats } from "../platformStats";
 import { EditItemModal } from "./EditItemModal";
 import { LibrarySortControls } from "./LibrarySortControls";
 import { PlatformOverview } from "./PlatformOverview";
+import { ValuationCard } from "./ValuationCard";
 
 interface Props {
   items: LibraryItem[];
@@ -33,6 +34,16 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
   const platformStats = useMemo(
     () => computePlatformStats(items, platformTotals),
     [items, platformTotals],
+  );
+  const valuationKey = useMemo(
+    () =>
+      items
+        .map(
+          (item) =>
+            `${item.id}:${item.platform}:${item.region ?? ""}:${item.ownership}:${item.condition ?? ""}`,
+        )
+        .join("|"),
+    [items],
   );
   const activePlatform =
     platformFilter !== "all" && platformStats.some((stat) => stat.platform === platformFilter)
@@ -120,6 +131,8 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
           </div>
         </div>
       </div>
+
+      {items.length > 0 ? <ValuationCard mode="library" refreshKey={valuationKey} /> : null}
 
       <div className="library-tools">
         <input

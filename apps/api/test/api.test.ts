@@ -7,6 +7,8 @@ import {
   type GameMetadata,
   type GameMetadataProvider,
   type GameMetadataSearchOptions,
+  type GamePriceProvider,
+  type GamePriceQuote,
   type NormalizedCode,
   type ProviderResult,
   type TitleCodeLookupResult,
@@ -52,6 +54,26 @@ class FakeMetadataProvider implements GameMetadataProvider {
   }
 }
 
+class FakePriceProvider implements GamePriceProvider {
+  name = "pricecharting";
+  calls: Array<{ title: string; platform: string; region?: string | null; upc?: string | null }> = [];
+  quote: GamePriceQuote | null = {
+    source: "pricecharting",
+    productId: "4654019",
+    productName: "Forspoken",
+    consoleName: "PAL Playstation 5",
+    loosePriceCents: 1200,
+    cibPriceCents: 2500,
+    newPriceCents: 5000,
+    currency: "USD",
+  };
+
+  async lookup(input: { title: string; platform: string; region?: string | null; upc?: string | null }) {
+    this.calls.push(input);
+    return this.quote;
+  }
+}
+
 class FakeTitleCodeProvider implements TitleCodeProvider {
   name = "titlescreen";
   calls: string[] = [];
@@ -79,6 +101,7 @@ async function createCtx(
     metadataProviders?: FakeMetadataProvider[];
     titleCodeProvider?: TitleCodeProvider;
     platformCatalog?: PlatformCatalog;
+    priceProvider?: GamePriceProvider;
   } = {},
 ): Promise<Ctx> {
   const provider = new FakeProvider();
@@ -91,6 +114,7 @@ async function createCtx(
     metadataProviders,
     titleCodeProvider: options.titleCodeProvider,
     platformCatalog: options.platformCatalog,
+    priceProvider: options.priceProvider,
     negativeCacheTtlMs: 60_000,
     enrichmentRetryMs: 60_000,
   });
@@ -1616,6 +1640,131 @@ describe("API", () => {
         await local.app.close();
         local.sqlite.close();
       }
+    });
+  });
+
+  describe("library valuation", () => {
+    it("returns approximate physical-library valuation and public valuation", async () => {
+      const priceProvider = new FakePriceProvider();
+      const local = await createCtx({ priceProvider });
+      try {
+        const unauth = await local.app.inject({ method: "GET", url: "/library/valuation" });
+        expect(unauth.statusCode).toBe(401);
+
+        const { token } = await register(local.app);
+        const physical = await local.app.inject({
+          method: "POST",
+          url: "/library/items/manual",
+          headers: auth(token),
+          payload: {
+            title: "Forspoken",
+            platform: "PlayStation 5",
+            ownership: "physical",
+            region: "PAL ES",
+            condition: "Molt bo",
+          },
+        });
+        expect(physical.statusCode).toBe(201);
+        const digital = await local.app.inject({
+          method: "POST",
+          url: "/library/items/manual",
+          headers: auth(token),
+          payload: {
+            title: "Forspoken Digital",
+            platform: "PlayStation 5",
+            ownership: "digital",
+            condition: "Nou",
+          },
+        });
+        expect(digital.statusCode).toBe(201);
+
+        const first = await local.app.inject({
+          method: "GET",
+          url: "/library/valuation",
+          headers: auth(token),
+        });
+        expect(first.statusCode).toBe(200);
+        expect(first.json()).toMatchObject({
+          configured: true,
+          source: "pricecharting",
+          currency: "USD",
+          totalPhysicalItems: 1,
+          pendingItems: 1,
+        });
+
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const second = await local.app.inject({
+          method: "GET",
+          url: "/library/valuation",
+          headers: auth(token),
+        });
+        expect(second.statusCode).toBe(200);
+        expect(second.json()).toMatchObject({
+          totalCents: 2500,
+          valuedItems: 1,
+          unvaluedItems: 0,
+          pendingItems: 0,
+           totalPhysicalItems: 1,
+        });
+        expect(priceProvider.calls).toHaveLength(1);
+        expect(priceProvider.calls[0]).toMatchObject({
+          title: "Forspoken",
+          platform: "PlayStation 5",
+          region: "PAL ES",
+        });
+
+        const third = await local.app.inject({
+          method: "GET",
+          url: "/library/valuation",
+          headers: auth(token),
+        });
+        expect(third.json().totalCents).toBe(2500);
+        expect(priceProvider.calls).toHaveLength(1);
+
+        const share = await local.app.inject({
+          method: "PUT",
+          url: "/share",
+          headers: auth(token),
+          payload: { public: true, slug: "valuation-games" },
+        });
+        expect(share.statusCode).toBe(200);
+        const publicValuation = await local.app.inject({
+          method: "GET",
+          url: "/public/libraries/valuation-games/valuation",
+        });
+        expect(publicValuation.statusCode).toBe(200);
+        expect(publicValuation.json()).toMatchObject({
+          totalCents: 2500,
+          valuedItems: 1,
+          totalPhysicalItems: 1,
+        });
+        const unknown = await local.app.inject({
+          method: "GET",
+          url: "/public/libraries/does-not-exist/valuation",
+        });
+        expect(unknown.statusCode).toBe(404);
+      } finally {
+        await local.app.close();
+        local.sqlite.close();
+      }
+    });
+
+    it("reports pricing as not configured when no price provider is set", async () => {
+      const { app } = ctx;
+      const { token } = await register(app);
+      const res = await app.inject({
+        method: "GET",
+        url: "/library/valuation",
+        headers: auth(token),
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        configured: false,
+        source: null,
+        totalCents: 0,
+        valuedItems: 0,
+        pendingItems: 0,
+      });
     });
   });
 

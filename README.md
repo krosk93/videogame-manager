@@ -152,6 +152,7 @@ no requereixen sessió.
 | GET | `/search?q=…&platform=…&limit=…` | Cerca per nom o codi de títol. Si `q` és un serial (`SLES-53044`) el resol; si no, LaunchBox offline primer (exacte/àlies/prefix/subcadena) i IGDB com a fallback. Retorna `{ results, source }` |
 | GET | `/igdb/search?q=…` | Cerca candidats directament a IGDB (requereix IGDB configurat). 503 `IGDB_NOT_CONFIGURED` si no ho està |
 | GET | `/library` | Llista els jocs de l'usuari (`items`) i `platformTotals` (títols únics per plataforma segons LaunchBox) |
+| GET | `/library/valuation` | Valoració aproximada de la biblioteca física (`totalCents`, `valuedItems`, `pendingItems`, `updatedAt`…); posa en cua les cotitzacions que falten o caduquen |
 | POST | `/library/items` | `{ code, ownership?, condition?, notes?, platform?, region? }` → resol el codi (EAN/UPC o codi de títol) i l'afegeix; si és físic, la regió per defecte surt del producte/codi de títol |
 | POST | `/library/items/manual` | `{ title, code?, platform?, ownership?, region?, condition?, notes? }` → alta o correcció manual |
 | POST | `/library/items/metadata` | `{ candidate, platform?, ownership?, region?, condition?, notes? }` → afegeix un joc triat d'una cerca per nom (sense producte/GTIN) |
@@ -167,6 +168,7 @@ no requereixen sessió.
 | GET | `/share` | Configuració de compartició `{ public, slug }` |
 | PUT | `/share` | `{ public, slug? }` → activa/desactiva la biblioteca pública o canvia el slug |
 | GET | `/public/libraries/:slug` | **Públic, sense auth.** Biblioteca pública (`items`, `platformTotals`, sense correu, notes ni desitjos) |
+| GET | `/public/libraries/:slug/valuation` | **Públic, sense auth.** Valoració aproximada de la biblioteca pública |
 
 Exemple amb cookie jar:
 
@@ -215,6 +217,42 @@ espais, punts o guions baixos; es normalitza a `SLES53044` i es desa la forma vi
   serial + EAN), Redump, PCSX2 Wiki i PSX DataCenter. Title Screen és la més pràctica
   perquè és una API JSON sense clau i cobreix 62 plataformes.
 
+### Cotització aproximada de la biblioteca (PriceCharting)
+
+Investigació de fonts (desembre 2026):
+
+- **PriceCharting** és la referència de preus de videojocs físics. La seva **API oficial**
+  requereix subscripció *Legendary* (~49 $/mes), token de 40 caràcters, límit de **1
+  petició/segon** i retorna preus actuals (no historial): `loose-price`, `cib-price` i
+  `new-price` en centaus de **USD**, a més de cerca `/api/products?q=…` i fitxa
+  `/api/product?id=…` o `?upc=…` (https://www.pricecharting.com/api-documentation).
+- La web de PriceCharting està darrere de Cloudflare (403 als scraper); no és fiable
+  fer scraping. Altres vies (eBay Marketplace Insights, APIs agregadores tipus Apify o
+  serveis de tercers) són de pagament/limitades o no ofereixen preus de cartutxos i
+  discos; Steam/CheapShark només cobreixen preus digitals. Per això s'integra l'API
+  oficial com a proveïdor opcional.
+
+Com funciona a GameShelf:
+
+- **Només jocs físics**: els digitals no entren al càlcul. Per a cada joc es busca una
+  coincidència per UPC (si hi ha producte/GTIN) o per títol + plataforma + regió
+  (`PAL`/`JP`/`US`), prioritzant la variant regional de PriceCharting.
+- **Aproximació per condició**: `Nou` → `new-price`; `Com nou`/`Molt bo`/`Bo` o sense
+  condició → `cib-price`; `Acceptable` → `loose-price`, amb fallback a les altres
+  tarifes. Els imports es mostren en **USD** tal com els retorna PriceCharting.
+- **Cache i refresc setmanal**: taula `price_quotes` (única per joc + plataforma + regió
+  PAL/JP/US, amb `loose/cib/new`, `fetched_at`, `expires_at` a 7 dies). Els no trobats
+  també es cachegen 7 dies; els errors del proveïdor no sobreescriuen la cotització
+  anterior i fan backoff. Un worker en segon pla respecta 1 req/segon, posa en cua les
+  cotitzacions noves/caducades i el servidor comprova periòdicament (24 h per defecte)
+  les que tenen més de 7 dies, a més d'una passada al cap de 5 s d'arrencar.
+- **API**: `GET /library/valuation` i `GET /public/libraries/:slug/valuation` retornen
+  `{ configured, source, currency, totalCents, totalPhysicalItems, valuedItems,
+  unvaluedItems, pendingItems, updatedAt }`. Sense `PRICECHARTING_TOKEN` retornen
+  `configured: false`; la web privada ho indica i la pública no mostra la targeta.
+- **Web**: targeta **Valoració aproximada** a biblioteca privada i pública, amb total,
+  jocs valorats/pendents i data d'actualització; fa polling mentre `pendingItems > 0`.
+
 ## Estructura
 
 ```
@@ -223,6 +261,7 @@ apps/
     src/app.ts         Rutes HTTP i DTOs
     src/auth.ts        scrypt + cookie HttpOnly; hash SHA-256 del token a la BD
     src/catalog.ts     Lookup cache-first, single-flight, alta manual
+    src/pricing.ts     Cotitzacions cachejades 7 dies, cua rate-limited i valoració
     src/config.ts      Configuració i càrrega opcional de .env
   web/                 React + Vite
     src/components/    AuthScreen, Dashboard, AddGame, Scanner, Library
@@ -246,6 +285,7 @@ packages/
   de propietat)
 - `title_codes` (codi de títol normalitzat → joc, plataforma, regió, font) i `title_code_misses`
   (cache negativa de codis de títol)
+- `price_quotes` (cotització PriceCharting per joc + plataforma + regió: preus loose/CIB/new en centaus, estat matched/not_found, `fetched_at`/`expires_at` a 7 dies)
 - `lookup_cache` (resultats positius i negatius per GTIN)
 - `external_accounts` (preparada per Steam/GOG/Epic/consola; encara sense OAuth)
 
@@ -263,6 +303,9 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 | `NEGATIVE_CACHE_TTL_DAYS` | `7` | TTL dels `not_found` |
 | `UPCITEMDB_ENABLED` | `1` | `0` per desactivar el proveïdor extern |
 | `TITLESCREEN_ENABLED` | `1` | `0` per desactivar la resolució de codis de títol amb Title Screen |
+| `PRICECHARTING_TOKEN` | buit | Token de l'API de PriceCharting (subscripció Legendary). Sense token, la valoració queda desactivada |
+| `PRICE_REFRESH_DAYS` | `7` | Caducitat de les cotitzacions (refresc setmanal) |
+| `PRICE_REFRESH_INTERVAL_HOURS` | `24` | Cada quant es comprova si hi ha cotitzacions caducades (el refresc real és setmanal per TTL) |
 | `BARCODE_REPORT_API_KEY` | — | Barcode Report v2 (opcional; 100 lookups/mes gratis) |
 | `VAULT_API_KEY` | — | Vault / games.directory (opcional; 6/min gratis) |
 | `EAN_SEARCH_TOKEN` | — | EAN-Search (opcional; de pagament) |
@@ -282,6 +325,9 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 - **Regió dels jocs físics**: camp editable amb suggeriments (`PAL ES`, `PAL UK`,
   `NTSC US`…) a l'alta per codi, per nom, manual i a l'edició; es mostra a les targetes
   privades i públiques. Si no s'indica, s'hereda la regió del producte o del codi de títol.
+- **Valoració aproximada**: targeta amb el valor estimat de la biblioteca física
+  (PriceCharting, USD), jocs valorats/pendents i data de l'última actualització, tant a
+  la biblioteca privada com a la pública.
 - Plataformes amb noms canònics unificats a totes les vistes, formularis i desitjos.
 - Afegir per **codi de barres / codi de títol**, per **nom** o manualment, tant a la
   biblioteca com a la llista de desitjos. El camp de codi accepta EAN/UPC o serials com
@@ -384,20 +430,22 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 
 ## Proves i verificació
 
-- `packages/providers`: 30 tests (normalització GTIN, dígit de control, inferència i
+- `packages/providers`: 33 tests (normalització GTIN, dígit de control, inferència i
   unificació de plataformes, neteja de títols, codis de títol/Title Screen, UPCitemdb,
-  Barcode Report, Vault, EAN-Search, Barcode Lookup i IGDB amb `fetch` mockejat).
+  Barcode Report, Vault, EAN-Search, Barcode Lookup, IGDB i PriceCharting amb `fetch`
+  mockejat).
 - `packages/launchbox`: 5 tests (importació XML→SQLite, noms alternatius, preferència de
   plataforma, Stripping d'edició, cerca parcial per prefix/subcadena, tria de portada per
   regió, DB absent i recompte de títols per plataforma canònica).
-- `apps/api`: 29 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
+- `apps/api`: 36 tests (31 d'integració + 5 de preus): auth amb cookie HttpOnly i rebuig de Bearer/query
   token, multi-usuari, cache-first, cache negativa, alta manual, prioritat LaunchBox →
   IGDB, fallback IGDB, IGDB caigut, cerca IGDB, cerca per nom amb prioritat/fallback,
   alta per metadata a biblioteca i desitjos, edició de títol amb recerca de metadata
   LaunchBox/IGDB/Cap, lookup/cache/cerca/alta de codis de títol (SLES-53044) i alta
   manual de serials, normalització de plataformes i migració de valors antics, regió dels
   jocs físics (alta, edició i rebuig en digital), `platformTotals` de LaunchBox,
-  desitjos agrupats/moguts/duplicats/convertits, compartició pública i privadesa).
+  valoració amb cache TTL de 7 dies/refresc/not-found/fallades, desitjos
+  agrupats/moguts/duplicats/convertits, compartició pública i privadesa).
 - Verificat manualment: `pnpm launchbox:sync` (194.147 jocs / 72.542 àlies / 376.591
   portades), consultes reals de LaunchBox per als 5 codis seed, portades 200 al CDN,
   lookup de `5030917245886` amb enriquiment LaunchBox, i flux real de desitjos +

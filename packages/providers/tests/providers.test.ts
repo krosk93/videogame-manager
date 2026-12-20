@@ -10,6 +10,7 @@ import {
   createBarcodeReportProvider,
   createEanSearchProvider,
   createIgdbClient,
+  createPriceChartingProvider,
   createTitleScreenProvider,
   createUpcItemDbProvider,
   createVaultProvider,
@@ -436,6 +437,140 @@ describe("Title codes and Title Screen provider", () => {
     const limitedFetch = vi.fn(async () => jsonResponse({}, 429)) as unknown as typeof fetch;
     await expect(
       createTitleScreenProvider({ fetchImpl: limitedFetch }).lookup("SLES53044"),
+    ).rejects.toBeInstanceOf(ProviderUnavailableError);
+  });
+});
+
+
+describe("PriceCharting price provider", () => {
+  it("finds a matching game on the requested platform and prefers the region variant", async () => {
+    const fetchImpl = vi.fn(async (input: string) => {
+      if (input.includes("/api/products?")) {
+        expect(decodeURIComponent(input.replace(/\+/g, " "))).toContain("q=Forspoken PlayStation 5");
+        return jsonResponse({
+          status: "success",
+          products: [
+            { id: "111", "product-name": "Forspoken", "console-name": "Playstation 5" },
+            { id: "222", "product-name": "Forspoken", "console-name": "PAL Playstation 5" },
+            { id: "333", "product-name": "Forspoken", "console-name": "Playstation 4" },
+          ],
+        });
+      }
+      if (input.includes("/api/product?")) {
+        expect(input).toContain("id=222");
+        return jsonResponse({
+          status: "success",
+          id: "222",
+          "product-name": "Forspoken",
+          "console-name": "PAL Playstation 5",
+          "loose-price": 1200,
+          "cib-price": 2500,
+          "new-price": 5000,
+        });
+      }
+      return jsonResponse({}, 404);
+    }) as unknown as typeof fetch;
+
+    const provider = createPriceChartingProvider({
+      token: "token-1",
+      fetchImpl,
+      minIntervalMs: 0,
+    });
+    const quote = await provider.lookup({
+      title: "Forspoken",
+      platform: "PlayStation 5",
+      region: "PAL ES",
+    });
+
+    expect(quote).toMatchObject({
+      source: "pricecharting",
+      productId: "222",
+      productName: "Forspoken",
+      consoleName: "PAL Playstation 5",
+      loosePriceCents: 1200,
+      cibPriceCents: 2500,
+      newPriceCents: 5000,
+      currency: "USD",
+    });
+  });
+
+  it("uses the UPC endpoint first for an exact product match", async () => {
+    const fetchImpl = vi.fn(async (input: string) => {
+      expect(input).toContain("/api/product?");
+      expect(input).toContain("upc=5021290092723");
+      return jsonResponse({
+        status: "success",
+        id: "4654019",
+        "product-name": "Forspoken",
+        "console-name": "Playstation 5",
+        "loose-price": 1500,
+        "cib-price": 2800,
+        "new-price": 4500,
+      });
+    }) as unknown as typeof fetch;
+
+    const provider = createPriceChartingProvider({
+      token: "token-1",
+      fetchImpl,
+      minIntervalMs: 0,
+    });
+    const quote = await provider.lookup({
+      title: "Forspoken",
+      platform: "PlayStation 5",
+      upc: "5021290092723",
+    });
+
+    expect(quote?.cibPriceCents).toBe(2800);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns null for no token, no match or price-less responses and surfaces HTTP errors", async () => {
+    const noFetch = vi.fn(async () => jsonResponse({})) as unknown as typeof fetch;
+    const disabled = createPriceChartingProvider({ fetchImpl: noFetch, minIntervalMs: 0 });
+    expect(await disabled.lookup({ title: "X", platform: "PC" })).toBeNull();
+    expect(noFetch).not.toHaveBeenCalled();
+
+    const emptyFetch = vi.fn(async (input: string) => {
+      if (input.includes("/api/products?")) {
+        return jsonResponse({ status: "success", products: [] });
+      }
+      return jsonResponse({}, 404);
+    }) as unknown as typeof fetch;
+    const empty = createPriceChartingProvider({
+      token: "t",
+      fetchImpl: emptyFetch,
+      minIntervalMs: 0,
+    });
+    expect(await empty.lookup({ title: "Nope", platform: "PC" })).toBeNull();
+
+    const priceLessFetch = vi.fn(async (input: string) =>
+      input.includes("/api/products?")
+        ? jsonResponse({
+            status: "success",
+            products: [{ id: "1", "product-name": "Game", "console-name": "Playstation 5" }],
+          })
+        : jsonResponse({
+            status: "success",
+            id: "1",
+            "product-name": "Game",
+            "console-name": "Playstation 5",
+          }),
+    ) as unknown as typeof fetch;
+    const priceLess = createPriceChartingProvider({
+      token: "t",
+      fetchImpl: priceLessFetch,
+      minIntervalMs: 0,
+    });
+    expect(await priceLess.lookup({ title: "Game", platform: "PlayStation 5" })).toBeNull();
+
+    const limitedFetch = vi.fn(async () => jsonResponse({}, 429)) as unknown as typeof fetch;
+    const limited = createPriceChartingProvider({
+      token: "t",
+      fetchImpl: limitedFetch,
+      minIntervalMs: 0,
+    });
+    await expect(
+      limited.lookup({ title: "Game", platform: "PlayStation 5" }),
     ).rejects.toBeInstanceOf(ProviderUnavailableError);
   });
 });

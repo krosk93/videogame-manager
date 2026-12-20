@@ -8,4 +8,5 @@ export * from "./vault";
 export * from "./eansearch";
 export * from "./barcodelookup";
 export * from "./igdb";
+export * from "./pricecharting";
 export * from "./titlescreen";

@@ -79,6 +79,18 @@ export interface ShareSettings {
   slug: string | null;
 }
 
+export interface ValuationSummary {
+  configured: boolean;
+  source: string | null;
+  currency: string;
+  totalCents: number;
+  totalPhysicalItems: number;
+  valuedItems: number;
+  unvaluedItems: number;
+  pendingItems: number;
+  updatedAt: string | null;
+}
+
 export interface PublicProduct {
   id: string;
   gtin: string;
@@ -321,6 +333,10 @@ export const api = {
     return request<{ items: LibraryItem[]; platformTotals: Record<string, number> }>("/library");
   },
 
+  libraryValuation() {
+    return request<ValuationSummary>("/library/valuation");
+  },
+
   addByCode(input: AddByCodeInput) {
     return request<{ item: LibraryItem }>("/library/items", {
       method: "POST",
@@ -435,5 +451,11 @@ export const api = {
 
   publicLibrary(slug: string) {
     return request<PublicLibrary>(`/public/libraries/${encodeURIComponent(slug)}`);
+  },
+
+  publicLibraryValuation(slug: string) {
+    return request<ValuationSummary>(
+      `/public/libraries/${encodeURIComponent(slug)}/valuation`,
+    );
   },
 };

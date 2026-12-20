@@ -714,6 +714,50 @@ select.input {
   text-transform: uppercase;
 }
 
+.valuation-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid rgba(124, 92, 255, 0.3);
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at top left, rgba(124, 92, 255, 0.18), transparent 55%),
+    rgba(10, 15, 24, 0.66);
+}
+
+.valuation-card.muted {
+  background: rgba(255, 255, 255, 0.025);
+  border-color: var(--border);
+}
+
+.valuation-card .eyebrow {
+  margin: 0 0 2px;
+}
+
+.valuation-amount {
+  margin: 0;
+  font-size: 1.55rem;
+  font-weight: 780;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+
+.valuation-meta,
+.valuation-note {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.valuation-side {
+  text-align: right;
+}
+
 .library-tools {
   display: flex;
   flex-wrap: wrap;
@@ -1488,6 +1532,10 @@ select.input {
 
   .sort-controls {
     flex: 1 1 100%;
+  }
+
+  .valuation-side {
+    text-align: left;
   }
 
   .public-main {

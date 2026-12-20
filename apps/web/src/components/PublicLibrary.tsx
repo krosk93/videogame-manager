@@ -11,6 +11,7 @@ import { computePlatformStats } from "../platformStats";
 import { LibrarySortControls } from "./LibrarySortControls";
 import { LogoMark } from "./Logo";
 import { PlatformOverview } from "./PlatformOverview";
+import { ValuationCard } from "./ValuationCard";
 
 function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) {
   const meta = metadataSourceInfo(item.game.metadataSource);
@@ -99,6 +100,16 @@ export function PublicLibrary({ slug }: { slug: string }) {
   const platformStats = useMemo(
     () => computePlatformStats(items, platformTotals),
     [items, platformTotals],
+  );
+  const valuationKey = useMemo(
+    () =>
+      items
+        .map(
+          (item) =>
+            `${item.id}:${item.platform}:${item.region ?? ""}:${item.ownership}:${item.condition ?? ""}`,
+        )
+        .join("|"),
+    [items],
   );
   const activePlatform =
     platformFilter !== "all" && platformStats.some((stat) => stat.platform === platformFilter)
@@ -201,6 +212,10 @@ export function PublicLibrary({ slug }: { slug: string }) {
             </section>
 
             <section className="panel library-panel">
+              {items.length > 0 ? (
+                <ValuationCard mode="public" slug={slug} refreshKey={valuationKey} />
+              ) : null}
+
               <div className="library-tools">
                 <input
                   className="input search-input"

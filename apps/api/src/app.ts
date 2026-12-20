@@ -35,6 +35,7 @@ import {
   type BarcodeProvider,
   type GameMetadata,
   type GameMetadataProvider,
+  type GamePriceProvider,
   type TitleCodeProvider,
 } from "@vgm/providers";
 import {
@@ -48,6 +49,10 @@ import {
   setSessionCookie,
   verifyPassword,
 } from "./auth";
+import {
+  createPricingService,
+  type PricingService,
+} from "./pricing";
 import {
   createCatalogService,
   type LookupOutcome,
@@ -82,6 +87,12 @@ export interface BuildAppOptions {
   metadataProviders?: GameMetadataProvider[];
   /** LaunchBox distinct-title totals per canonical platform. */
   platformCatalog?: PlatformCatalog;
+  /** Optional pre-built pricing service (used by the server scheduler). */
+  pricing?: PricingService;
+  /** Optional PriceCharting-like provider for valuations. */
+  priceProvider?: GamePriceProvider;
+  /** How long price quotes are trusted (default 7 days). */
+  priceTtlMs?: number;
   titleCodeProvider?: TitleCodeProvider;
   logger?: FastifyServerOptions["logger"];
   negativeCacheTtlMs?: number;
@@ -375,6 +386,24 @@ export function buildApp(options: BuildAppOptions) {
     } catch {
       return {};
     }
+  }
+
+  const pricing =
+    options.pricing ??
+    createPricingService({
+      db,
+      provider: options.priceProvider,
+      ttlMs: options.priceTtlMs,
+    });
+
+  function findPublicLibraryOwner(slug: string) {
+    return (
+      db
+        .select()
+        .from(users)
+        .where(and(eq(users.shareSlug, slug), eq(users.libraryPublic, true)))
+        .get() ?? null
+    );
   }
 
   app.register(cookie);
@@ -752,6 +781,10 @@ export function buildApp(options: BuildAppOptions) {
       .all();
 
     return { items: rows.map(itemDto), platformTotals: readPlatformTotals() };
+  });
+
+  app.get("/library/valuation", { preHandler: requireUser }, async (request) => {
+    return pricing.getValuationForUser(request.user!.id);
   });
 
   app.post<{ Body: Record<string, unknown> }>(
@@ -1514,11 +1547,7 @@ export function buildApp(options: BuildAppOptions) {
     "/public/libraries/:slug",
     async (request, reply) => {
       const slug = request.params.slug.trim().toLowerCase();
-      const owner = db
-        .select()
-        .from(users)
-        .where(and(eq(users.shareSlug, slug), eq(users.libraryPublic, true)))
-        .get();
+      const owner = findPublicLibraryOwner(slug);
       if (!owner) {
         return reply.code(404).send({
           error: "LIBRARY_NOT_FOUND",
@@ -1541,6 +1570,21 @@ export function buildApp(options: BuildAppOptions) {
         items: rows.map(publicItemDto),
         platformTotals: readPlatformTotals(),
       };
+    },
+  );
+
+  app.get<{ Params: { slug: string } }>(
+    "/public/libraries/:slug/valuation",
+    async (request, reply) => {
+      const slug = request.params.slug.trim().toLowerCase();
+      const owner = findPublicLibraryOwner(slug);
+      if (!owner) {
+        return reply.code(404).send({
+          error: "LIBRARY_NOT_FOUND",
+          message: "Aquesta biblioteca no existeix o no és pública",
+        });
+      }
+      return pricing.getValuationForUser(owner.id);
     },
   );
 

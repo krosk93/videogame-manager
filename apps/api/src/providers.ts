@@ -4,11 +4,13 @@ import {
   createBarcodeReportProvider,
   createEanSearchProvider,
   createIgdbClient,
+  createPriceChartingProvider,
   createTitleScreenProvider,
   createUpcItemDbProvider,
   createVaultProvider,
   type BarcodeProvider,
   type GameMetadataProvider,
+  type GamePriceProvider,
   type TitleCodeProvider,
 } from "@vgm/providers";
 import { createLaunchBoxPlatformCatalog, createLaunchBoxProvider, type PlatformCatalog } from "@vgm/launchbox";
@@ -72,6 +74,12 @@ export function buildMetadataProviders(): GameMetadataProvider[] {
   }
 
   return providers;
+}
+
+/** Official PriceCharting API (optional token) for approximate game valuations. */
+export function buildPriceProvider(): GamePriceProvider | undefined {
+  if (!config.priceChartingToken) return undefined;
+  return createPriceChartingProvider({ token: config.priceChartingToken });
 }
 
 /** LaunchBox distinct-title totals per canonical platform (for coverage). */

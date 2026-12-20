@@ -67,6 +67,11 @@ export const config = {
   // Title Screen API for publisher/disc serial codes (SLES-53044…). Free, no key.
   titleScreenEnabled: bool(process.env.TITLESCREEN_ENABLED, true),
 
+  // PriceCharting API (Legendary subscription token) for approximate valuations.
+  priceChartingToken: env("PRICECHARTING_TOKEN"),
+  priceRefreshDays: Number(process.env.PRICE_REFRESH_DAYS ?? 7),
+  priceRefreshIntervalHours: Number(process.env.PRICE_REFRESH_INTERVAL_HOURS ?? 24),
+
   // Offline LaunchBox catalog (priority metadata source when the DB exists).
   launchboxDbPath,
   launchboxCoverRegion,
