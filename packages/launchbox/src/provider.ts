@@ -98,6 +98,29 @@ export function createLaunchBoxProvider(options: LaunchBoxProviderOptions): Game
 
   return {
     name: "launchbox",
+
+    async getGamesByIds(ids: string[]): Promise<GameMetadata[]> {
+      const database = getDb();
+      if (!database) return [];
+      const numericIds = ids
+        .map((id) => Number.parseInt(id, 10))
+        .filter((id) => Number.isFinite(id) && id > 0);
+      if (numericIds.length === 0) return [];
+      const unique = [...new Set(numericIds)];
+      const placeholders = unique.map(() => "?").join(", ");
+      const rows = database
+        .prepare(
+          `SELECT id, name, platform, platform_norm, release_date, overview, developer,
+                  publisher, genres, esrb, max_players, release_type
+           FROM games WHERE id IN (${placeholders})`,
+        )
+        .all(...unique) as LaunchBoxGameRow[];
+      const byId = new Map(rows.map((row) => [String(row.id), toMetadata(database, row)]));
+      return ids.map((id) => byId.get(String(Number.parseInt(id, 10)))).filter(
+        (value): value is GameMetadata => Boolean(value),
+      );
+    },
+
     async searchGames(
       query: string,
       searchOptions: GameMetadataSearchOptions = {},

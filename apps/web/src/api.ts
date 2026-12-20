@@ -127,8 +127,35 @@ export interface PriceImportResult {
   importedRows: number;
   skippedRows: number;
   totalRows: number;
+  matchedRows: number;
+  reviewRows: number;
   errors: PriceImportErrorDetail[];
   summary: PriceSummary;
+}
+
+export type PriceMatchStatus = "exact" | "alias" | "fuzzy" | "manual" | "unmatched";
+
+export interface PriceMatchItem {
+  id: string;
+  title: string;
+  platform: string;
+  priceDate: string | null;
+  looseCents: number | null;
+  completeCents: number | null;
+  newCents: number | null;
+  matchStatus: PriceMatchStatus;
+  matchScore: number | null;
+  matchedTitle: string | null;
+  matchedPlatform: string | null;
+  resolvedSource: string | null;
+  resolvedExternalId: string | null;
+  resolvedGameId: string | null;
+  resolutionUpdatedAt: string | null;
+}
+
+export interface PriceMatchList {
+  items: PriceMatchItem[];
+  counts: Record<PriceMatchStatus, number>;
 }
 
 export interface PublicProduct {
@@ -548,5 +575,20 @@ export const api = {
     return request<{ summary: PriceSummary }>("/admin/prices", {
       method: "DELETE",
     });
+  },
+
+  adminPriceMatches(status: "review" | "all" = "review", limit = 100) {
+    const params = new URLSearchParams({ status, limit: String(limit) });
+    return request<PriceMatchList>(`/admin/prices/matches?${params.toString()}`);
+  },
+
+  setPriceMatch(id: string, documentId: string, saveAlias = true) {
+    return request<{ entry: PriceMatchItem; summary: PriceSummary }>(
+      `/admin/prices/${encodeURIComponent(id)}/match`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ documentId, saveAlias }),
+      },
+    );
   },
 };

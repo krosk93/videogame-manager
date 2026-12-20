@@ -29,6 +29,9 @@ importers:
       '@vgm/providers':
         specifier: workspace:*
         version: link:../../packages/providers
+      '@vgm/search':
+        specifier: workspace:*
+        version: link:../../packages/search
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(@types/better-sqlite3@9.6.0)(better-sqlite3@13.2.0)
@@ -36,9 +39,15 @@ importers:
         specifier: 5.12.10
         version: 5.12.10
     devDependencies:
+      '@types/better-sqlite3':
+        specifier: 9.6.0
+        version: 9.6.0
       '@types/node':
         specifier: 22.20.8
         version: 22.20.8
+      better-sqlite3:
+        specifier: 13.2.0
+        version: 13.2.0
       tsx:
         specifier: 4.23.16
         version: 4.23.16
@@ -144,6 +153,24 @@ importers:
       '@types/node':
         specifier: 22.20.8
         version: 22.20.8
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 3.2.7
+        version: 3.2.7(@types/node@22.20.8)(tsx@4.23.16)
+
+  packages/search:
+    devDependencies:
+      '@types/better-sqlite3':
+        specifier: 9.6.0
+        version: 9.6.0
+      '@types/node':
+        specifier: 22.20.8
+        version: 22.20.8
+      better-sqlite3:
+        specifier: 13.2.0
+        version: 13.2.0
       typescript:
         specifier: 5.9.3
         version: 5.9.3

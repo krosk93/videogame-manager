@@ -165,7 +165,15 @@ export function migrate(sqlite: Database.Database): void {
       complete_cents INTEGER,
       new_cents INTEGER,
       price_date TEXT,
-      imported_at TEXT NOT NULL
+      imported_at TEXT NOT NULL,
+      match_status TEXT NOT NULL DEFAULT 'unmatched',
+      match_score REAL,
+      matched_title TEXT,
+      matched_platform TEXT,
+      resolved_source TEXT,
+      resolved_external_id TEXT,
+      resolved_game_id TEXT REFERENCES games(id) ON DELETE SET NULL,
+      resolution_updated_at TEXT
     );
     CREATE UNIQUE INDEX IF NOT EXISTS uq_price_entry_title_platform
       ON price_entries(title_key, platform);
@@ -190,6 +198,14 @@ export function migrate(sqlite: Database.Database): void {
   ensureColumn(sqlite, "users", "share_slug", "TEXT");
   ensureColumn(sqlite, "users", "library_public", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(sqlite, "users", "role", "TEXT NOT NULL DEFAULT 'user'");
+  ensureColumn(sqlite, "price_entries", "match_status", "TEXT NOT NULL DEFAULT 'unmatched'");
+  ensureColumn(sqlite, "price_entries", "match_score", "REAL");
+  ensureColumn(sqlite, "price_entries", "matched_title", "TEXT");
+  ensureColumn(sqlite, "price_entries", "matched_platform", "TEXT");
+  ensureColumn(sqlite, "price_entries", "resolved_source", "TEXT");
+  ensureColumn(sqlite, "price_entries", "resolved_external_id", "TEXT");
+  ensureColumn(sqlite, "price_entries", "resolved_game_id", "TEXT");
+  ensureColumn(sqlite, "price_entries", "resolution_updated_at", "TEXT");
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_share_slug ON users(share_slug)");
 
   const addedLibraryRegion = ensureColumn(sqlite, "library_items", "region", "TEXT");

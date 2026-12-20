@@ -54,4 +54,6 @@ export interface GameMetadataSearchOptions {
 export interface GameMetadataProvider {
   name: string;
   searchGames(query: string, options?: GameMetadataSearchOptions): Promise<GameMetadata[]>;
+  /** Optional batch lookup by external id, used by the fuzzy search index. */
+  getGamesByIds?(ids: string[]): Promise<GameMetadata[]>;
 }

@@ -40,6 +40,8 @@ export interface CatalogServiceOptions {
   negativeCacheTtlMs?: number;
   /** How long before retrying a failed/unmatched metadata enrichment attempt. */
   enrichmentRetryMs?: number;
+  /** Called after canonical games/products change so the search index stays fresh. */
+  onGameChanged?: (gameId?: string) => void;
   now?: () => Date;
 }
 
@@ -106,6 +108,7 @@ export function createCatalogService(options: CatalogServiceOptions) {
   const titleCodeProvider = options.titleCodeProvider;
   const negativeTtlMs = options.negativeCacheTtlMs ?? DEFAULT_NEGATIVE_TTL_MS;
   const enrichmentRetryMs = options.enrichmentRetryMs ?? DEFAULT_ENRICHMENT_RETRY_MS;
+  const onGameChanged = options.onGameChanged;
   const now = options.now ?? (() => new Date());
   const inFlight = new Map<string, Promise<StoredLookup | null>>();
   const inFlightTitleCodes = new Map<string, Promise<TitleCodeLookupOutcome>>();
@@ -151,6 +154,7 @@ export function createCatalogService(options: CatalogServiceOptions) {
       updatedAt: nowIso,
     };
     db.insert(games).values(game).run();
+    onGameChanged?.(game.id);
     return game;
   }
 
@@ -250,6 +254,7 @@ export function createCatalogService(options: CatalogServiceOptions) {
         })
         .where(eq(games.id, game.id))
         .run();
+      onGameChanged?.(game.id);
 
       return updated;
     } catch {
@@ -650,9 +655,11 @@ export function createCatalogService(options: CatalogServiceOptions) {
         .run();
     }
 
+    onGameChanged?.(game.id);
     const enrichedGame = await enrichGame(game, {
       platform: input.platform ?? product?.platform ?? titleCode?.platform ?? null,
     });
+    onGameChanged?.(game.id);
     return { game: enrichedGame, product, normalized, titleCode };
   }
 
@@ -698,6 +705,7 @@ export function createCatalogService(options: CatalogServiceOptions) {
         updatedAt: nowIso,
       };
       db.insert(games).values(game).run();
+      onGameChanged?.(game.id);
       return game;
     }
 
@@ -734,6 +742,7 @@ export function createCatalogService(options: CatalogServiceOptions) {
       })
       .where(eq(games.id, game.id))
       .run();
+    onGameChanged?.(game.id);
 
     return updated;
   }

@@ -156,10 +156,12 @@ sessió amb rol `admin` (un usuari normal rep `403`).
 | POST | `/admin/invitations` | **Admin.** `{ note? }` → crea una invitació d'un sol ús `{ invitation }` |
 | DELETE | `/admin/invitations/:id` | **Admin.** Revoca/elimina una invitació |
 | GET | `/admin/prices` | **Admin.** Resum dels preus CSV (`count`, `platforms`, `latestPriceDate`, `lastImport`) |
-| POST | `/admin/prices` | **Admin.** `{ filename?, csv }` → importa el CSV de preus; retorna `{ importedRows, skippedRows, totalRows, errors, summary }` (400 `INVALID_PRICE_CSV` si la capçalera no és vàlida) |
+| POST | `/admin/prices` | **Admin.** `{ filename?, csv }` → importa el CSV de preus; emparella cada fila amb el catàleg fuzzy i retorna `{ importedRows, skippedRows, totalRows, matchedRows, reviewRows, errors, summary }` (400 `INVALID_PRICE_CSV` si la capçalera no és vàlida) |
 | DELETE | `/admin/prices` | **Admin.** Esborra tots els preus CSV i l'historial d'importacions |
+| GET | `/admin/prices/matches` | **Admin.** `?status=review\|all&limit=…` → llista de coincidències de preus (`matchedTitle`, `matchStatus`, `matchScore`, `resolvedGameId`…) i comptadors per estat (`exact`, `alias`, `fuzzy`, `manual`, `unmatched`) |
+| PUT | `/admin/prices/:id/match` | **Admin.** `{ documentId, saveAlias? }` → reassigna manualment una fila de preus a un document de cerca (`launchbox:<id>` o `game:<uuid>`) i desa l'àlies per a futures importacions |
 | GET | `/lookup/:code` | Lookup cache-first. Accepta **EAN/UPC** o **codi de títol** (`SLES-53044`, `SLES53044`, `SLUS20872`…). Retorna `kind: "barcode"` o `kind: "title_code"`. 404 `LOOKUP_NOT_FOUND` si no apareix; 503 `PROVIDER_UNAVAILABLE` si el proveïdor falla |
-| GET | `/search?q=…&platform=…&limit=…` | Cerca per nom o codi de títol. Si `q` és un serial (`SLES-53044`) el resol; si no, LaunchBox offline primer (exacte/àlies/prefix/subcadena) i IGDB com a fallback. Retorna `{ results, source }` |
+| GET | `/search?q=…&platform=…&limit=…` | Cerca per nom o codi de títol. Si `q` és un serial (`SLES-53044`) el resol; si no, cerca fuzzy sobre l'índex SQLite FTS5 derivat (LaunchBox + catàleg local), amb IGDB com a fallback. Retorna `{ results, source }` |
 | GET | `/igdb/search?q=…` | Cerca candidats directament a IGDB (requereix IGDB configurat). 503 `IGDB_NOT_CONFIGURED` si no ho està |
 | GET | `/library` | Llista els jocs de l'usuari (`items`) i `platformTotals` (títols únics per plataforma segons LaunchBox) |
 | GET | `/library/valuation` | Valoració aproximada de la biblioteca física a partir dels preus CSV importats (`configured`, `source: "csv" \| null`, `currency`, `totalCents`, `totalPhysicalItems`, `valuedItems`, `unvaluedItems`, `updatedAt`) |
@@ -245,6 +247,39 @@ espais, punts o guions baixos; es normalitza a `SLES53044` i es desa la forma vi
   pestanya de registre en mode `closed`, demana el codi d'invitació en mode `invite` i
   llegeix el token de la URL `/register?invite=...`.
 
+### Cerca fuzzy i emparellament de títols
+
+Els títols de les diferents fonts (LaunchBox, catàleg local/proveïdors de codi de barres i
+CSV de preus) no coincideixen literalment. En lloc d'OpenSearch, s'usa un índex derivat a
+**SQLite FTS5 amb tokenitzador `trigram`** dins de la mateixa base de dades:
+
+- `packages/search` defineix la interfície genèrica `SearchIndex`
+  (`upsertDocuments`, `deleteDocuments`, `getDocument`, `search`, `clear`) i
+  l'adaptador `createSqliteSearchIndex`. La mateixa interfície permetria canviar a
+  OpenSearch més endavant sense tocar la capa de negoci.
+- Taules derivades: `search_documents` (títol, normalized/compact key, plataforma, any,
+  font), `search_aliases` (àlies de títol indexats) i `search_fts` (taula virtual FTS5
+  `title, aliases`). Els àlies manuals es guarden a `title_aliases` i sobreviuen als
+  reindexats.
+- `apps/api/src/search.ts` (`createSearchService`) sincronitza:
+  1. **LaunchBox** (en arrencar l'API o quan canvia el fitxer, segons `mtime`/mida) amb
+     títols i noms alternatius.
+  2. **Catàleg canònic** (`games`) amb els títols dels productes de codi de barres com a
+     àlies.
+- La puntuació combina normalització (accents, puntuació, `&`, espais), coincidència
+  exacta/àlies, Levenshtein, Jaro-Winkler i cobertura de tokens. Els números de saga
+  (`FIFA 23` vs `FIFA 24`) i numerals romans (`Final Fantasy VII` vs `VIII`) es penalitzen
+  fort per evitar falsos positius, i la plataforma filtra els candidats.
+- **Importació de preus**: cada fila es neteja (tags entre claudàtors com `[5 Screw]` o
+  `[Homebrew]`) i es resol contra l'índex (exacte → àlies → fuzzy) abans de desar-se a
+  `price_entries`, juntament amb `match_status`, `match_score`, `matched_title`,
+  `resolved_source`, `resolved_external_id` i `resolved_game_id`. Per lot, la resolució
+  usa una caché per plataforma perquè 2.700 files es processin en pocs segons.
+- La valoració busca primer per `resolved_game_id` i per `launchbox_id`, i manté la
+  concordança per títol normalitzat com a fallback per a dades antigues.
+- Les coincidències `fuzzy` o `unmatched` apareixen al panell Admin per revisar-les;
+  en assignar un joc es desa un àlies manual que s'aplicarà a les properes importacions.
+
 ### Valoració aproximada amb CSV de preus
 
 No hi ha scraper ni servei extern de cotitzacions: els preus s'importen manualment com a
@@ -277,7 +312,8 @@ apps/
     src/app.ts         Rutes HTTP i DTOs
     src/auth.ts        scrypt + cookie HttpOnly; hash SHA-256 del token a la BD
     src/catalog.ts     Lookup cache-first, single-flight, alta manual
-    src/pricing.ts     Parser CSV de preus, importació i valoració de la biblioteca
+    src/pricing.ts     Parser CSV de preus, emparellament fuzzy i valoració
+    src/search.ts      Índex derivat LaunchBox/jocs, àlies manuals i resolució de títols
     src/config.ts      Configuració i càrrega opcional de .env
   web/                 React + Vite
     src/components/    AuthScreen, Dashboard, AddGame, Scanner, Library, AdminPanel…
@@ -285,6 +321,7 @@ packages/
   db/                  Schema Drizzle, SQL de migració, seed, obertura SQLite
   launchbox/           Importador XML→SQLite, provider offline i CLI de sincronització
   providers/           Normalització GTIN, proveïdors EAN, IGDB, tipus de metadata
+  search/              Interfície SearchIndex + adaptador SQLite FTS5 trigram i puntuació
 ```
 
 ### Esquema de dades
@@ -305,8 +342,11 @@ packages/
 - `external_accounts` (preparada per Steam/GOG/Epic/consola; encara sense OAuth)
 - `app_settings` (clau/valor; inclou `registration_mode`)
 - `invitations` (tokens d'invitació d'un sol ús, notes, creador i usuari que l'ha consumit)
-- `price_entries` (preus CSV per títol normalitzat + plataforma: loose/complete/new, data)
+- `price_entries` (preus CSV per títol normalitzat + plataforma: loose/complete/new, data
+  i resolució fuzzy: estat, puntuació, títol coincident, `resolved_game_id`, font externa)
   i `price_imports` (historial d'importacions amb nom de fitxer i comptadors)
+- `search_documents` (índex derivat de LaunchBox i jocs), `search_aliases` i `search_fts`
+  (FTS5 trigram), i `title_aliases` (àlies manuals persistents)
 
 ## Configuració
 
@@ -345,8 +385,9 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 - **Valoració aproximada**: targeta amb el valor estimat de la biblioteca física
   (preus CSV, USD), jocs valorats/sense preu i data dels preus, tant a la biblioteca
   privada com a la pública. Al panell **Admin** es puja o s'esborra el CSV de preus, es
-  veu el resum (preus, plataformes, darrer fitxer i errors per línia) i es controla el
-  registre amb invitacions d'un sol ús.
+  veu el resum (preus, plataformes, darrer fitxer i errors per línia), es revisen les
+  coincidències dubtoses/sense coincidència amb cerca fuzzy i assignació manual (que desa
+  l'àlies) i es controla el registre amb invitacions d'un sol ús.
 - Plataformes amb noms canònics unificats a totes les vistes, formularis i desitjos.
 - Afegir per **codi de barres / codi de títol**, per **nom** o manualment, tant a la
   biblioteca com a la llista de desitjos. El camp de codi accepta EAN/UPC o serials com
@@ -455,8 +496,12 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 - `packages/launchbox`: 5 tests (importació XML→SQLite, noms alternatius, preferència de
   plataforma, Stripping d'edició, cerca parcial per prefix/subcadena, tria de portada per
   regió, DB absent i recompte de títols per plataforma canònica).
-- `packages/providers` + `packages/launchbox` + `apps/api`: **74 tests** en total.
-- `apps/api`: 39 tests (32 d'integració + 7 de preus): auth amb cookie HttpOnly i rebuig de Bearer/query
+- `packages/search`: 5 tests (normalització de títols, puntuació fuzzy i rebuig de sagues
+  diferents, FTS5 trigram amb exacte/àlies/typos, filtre de plataforma, actualitzacions,
+  esborrats i `clear` per font).
+- `packages/search` + `packages/providers` + `packages/launchbox` + `apps/api`: **84 tests**
+  en total.
+- `apps/api`: 44 tests (33 d'integració + 7 de preus + 4 de cerca): auth amb cookie HttpOnly i rebuig de Bearer/query
   token, multi-usuari, cache-first, cache negativa, alta manual, prioritat LaunchBox →
   IGDB, fallback IGDB, IGDB caigut, cerca IGDB, cerca per nom amb prioritat/fallback,
   alta per metadata a biblioteca i desitjos, edició de títol amb recerca de metadata
@@ -465,6 +510,7 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
   jocs físics (alta, edició i rebuig en digital), `platformTotals` de LaunchBox,
   rols i promoció automàtica d'admin, control de registre obert/invitació/tancat i
   invitacions d'un sol ús, pujada/esborrat de CSV de preus i errors per línia,
+  emparellament fuzzy de títols amb typos i revisió manual que desa àlies,
   valoració només de jocs físics a partir del CSV, desitjos
   agrupats/moguts/duplicats/convertits, compartició pública i privadesa).
 - Verificat manualment: `pnpm launchbox:sync` (194.147 jocs / 72.542 àlies / 376.591
@@ -504,6 +550,8 @@ docker compose up -d
   importa el catàleg LaunchBox dins el volum (~1–2 min). És best-effort: si falla,
   l'API arrenca igualment. Posa `LAUNCHBOX_AUTO_SYNC=0` per saltar-ho; per refrescar el
   catàleg més tard: `docker compose run --rm api /app/apps/api/node_modules/.bin/tsx /app/packages/launchbox/src/sync.ts --refresh`.
+  En arrencar, l'API construeix/actualitza l'índex FTS5 derivat de LaunchBox (~10 s el
+  primer cop; després el reutilitza si el fitxer no ha canviat).
 - **HTTPS**: el proxy invers (Caddy, Traefik, Nginx…) acaba TLS i fa les dues rutes
   anteriors. Configura `PUBLIC_URL=https://el-teu-domini` i `COOKIE_SECURE=1`; cal
   mantenir el `Host` original (`Host $host`/`X-Forwarded-Host`).

@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
@@ -209,6 +209,15 @@ export const priceEntries = sqliteTable(
     newCents: integer("new_cents"),
     priceDate: text("price_date"),
     importedAt: text("imported_at").notNull(),
+    /** exact | alias | fuzzy | manual | unmatched */
+    matchStatus: text("match_status").notNull().default("unmatched"),
+    matchScore: real("match_score"),
+    matchedTitle: text("matched_title"),
+    matchedPlatform: text("matched_platform"),
+    resolvedSource: text("resolved_source"),
+    resolvedExternalId: text("resolved_external_id"),
+    resolvedGameId: text("resolved_game_id").references(() => games.id, { onDelete: "set null" }),
+    resolutionUpdatedAt: text("resolution_updated_at"),
   },
   (table) => [
     uniqueIndex("uq_price_entry_title_platform").on(table.titleKey, table.platform),

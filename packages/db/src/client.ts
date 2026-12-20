@@ -6,6 +6,7 @@ import { migrate } from "./migrate";
 import * as schema from "./schema";
 
 export type Db = BetterSQLite3Database<typeof schema>;
+export type SqliteDatabase = Database.Database;
 
 export interface DatabaseHandle {
   db: Db;

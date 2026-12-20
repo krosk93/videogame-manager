@@ -18,6 +18,7 @@ COPY apps/web/package.json apps/web/package.json
 COPY packages/db/package.json packages/db/package.json
 COPY packages/launchbox/package.json packages/launchbox/package.json
 COPY packages/providers/package.json packages/providers/package.json
+COPY packages/search/package.json packages/search/package.json
 
 RUN pnpm install --frozen-lockfile --filter "@vgm/web..."
 

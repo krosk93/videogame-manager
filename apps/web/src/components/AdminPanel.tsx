@@ -1,8 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   api,
+  type GameMetadataCandidate,
   type Invitation,
   type PriceImportResult,
+  type PriceMatchItem,
+  type PriceMatchList,
+  type PriceMatchStatus,
   type PriceSummary,
   type RegistrationMode,
 } from "../api";
@@ -12,6 +16,32 @@ const MODE_LABELS: Record<RegistrationMode, string> = {
   invite: "Només per invitació",
   closed: "Tancat",
 };
+
+const MATCH_LABELS: Record<PriceMatchStatus, string> = {
+  exact: "Exacte",
+  alias: "Àlies",
+  fuzzy: "Dubtosa",
+  manual: "Manual",
+  unmatched: "Sense coincidència",
+};
+
+const SOURCE_LABELS: Record<string, string> = {
+  launchbox: "LaunchBox offline",
+  igdb: "IGDB",
+  game: "Catàleg local",
+  title_code: "Codi de títol",
+};
+
+function candidateDocumentId(candidate: GameMetadataCandidate): string | null {
+  if (candidate.source === "launchbox") return `launchbox:${candidate.externalId}`;
+  if (candidate.source === "game") return `game:${candidate.externalId}`;
+  return null;
+}
+
+function matchScoreLabel(score: number | null): string | null {
+  if (score === null || score === undefined) return null;
+  return `${Math.round(score * 100)}%`;
+}
 
 function formatDate(value: string | null): string | null {
   if (!value) return null;
@@ -55,21 +85,31 @@ export function AdminPanel() {
   const [importResult, setImportResult] = useState<PriceImportResult | null>(null);
   const [priceError, setPriceError] = useState<string | null>(null);
   const [priceNotice, setPriceNotice] = useState<string | null>(null);
+  const [priceMatches, setPriceMatches] = useState<PriceMatchList | null>(null);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [matchQuery, setMatchQuery] = useState("");
+  const [matchPlatform, setMatchPlatform] = useState("");
+  const [matchResults, setMatchResults] = useState<GameMetadataCandidate[]>([]);
+  const [searchingMatch, setSearchingMatch] = useState(false);
+  const [assigningMatchId, setAssigningMatchId] = useState<string | null>(null);
+  const [matchError, setMatchError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [registration, invitationList, prices] = await Promise.all([
+        const [registration, invitationList, prices, matches] = await Promise.all([
           api.adminRegistration(),
           api.adminInvitations(),
           api.adminPrices(),
+          api.adminPriceMatches("review", 50),
         ]);
         if (cancelled) return;
         setRegistrationMode(registration.mode);
         setSavedMode(registration.mode);
         setInvitations(invitationList.invitations);
         setPriceSummary(prices.summary);
+        setPriceMatches(matches);
       } catch (err) {
         if (!cancelled) {
           setLoadError(
@@ -167,8 +207,10 @@ export function AdminPanel() {
       const result = await api.uploadPrices(priceFile.name, csv);
       setImportResult(result);
       setPriceSummary(result.summary);
+      setPriceMatches(await api.adminPriceMatches("review", 50));
       setPriceNotice(
-        `CSV processat: ${result.importedRows} de ${result.totalRows} files importades.`,
+        `CSV processat: ${result.importedRows} de ${result.totalRows} files importades · ` +
+          `${result.matchedRows} coincidències · ${result.reviewRows} a revisar.`,
       );
     } catch (err) {
       setPriceError(err instanceof Error ? err.message : "No s'ha pogut importar el CSV");
@@ -191,13 +233,78 @@ export function AdminPanel() {
     try {
       const res = await api.clearPrices();
       setPriceSummary(res.summary);
+      setPriceMatches({ items: [], counts: { exact: 0, alias: 0, fuzzy: 0, manual: 0, unmatched: 0 } });
       setImportResult(null);
+      setReviewingId(null);
       setPriceNotice("S'han esborrat tots els preus CSV.");
     } catch (err) {
       setPriceError(err instanceof Error ? err.message : "No s'han pogut esborrar els preus");
     } finally {
       setClearingPrices(false);
     }
+  }
+
+  async function runMatchSearch(query: string, platform: string) {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setMatchError("Cal indicar almenys 2 caràcters per cercar.");
+      return;
+    }
+    setSearchingMatch(true);
+    setMatchError(null);
+    setMatchResults([]);
+    try {
+      const res = await api.searchGames(trimmed, platform || undefined);
+      setMatchResults(res.results);
+    } catch (err) {
+      setMatchError(err instanceof Error ? err.message : "No s'ha pogut cercar el joc");
+    } finally {
+      setSearchingMatch(false);
+    }
+  }
+
+  function startReview(item: PriceMatchItem) {
+    if (reviewingId === item.id) {
+      setReviewingId(null);
+      setMatchResults([]);
+      setMatchError(null);
+      return;
+    }
+    setReviewingId(item.id);
+    setMatchQuery(item.title);
+    setMatchPlatform(item.platform);
+    setMatchResults([]);
+    setMatchError(null);
+    void runMatchSearch(item.title, item.platform);
+  }
+
+  async function assignMatch(item: PriceMatchItem, candidate: GameMetadataCandidate) {
+    const documentId = candidateDocumentId(candidate);
+    if (!documentId) {
+      setMatchError("Aquest resultat no pertany a un catàleg indexat; tria'n un de LaunchBox o local.");
+      return;
+    }
+    setAssigningMatchId(item.id);
+    setMatchError(null);
+    setPriceError(null);
+    setPriceNotice(null);
+    try {
+      await api.setPriceMatch(item.id, documentId);
+      const matches = await api.adminPriceMatches("review", 50);
+      setPriceMatches(matches);
+      setReviewingId(null);
+      setMatchResults([]);
+      setPriceNotice(`«${item.title}» s'ha assignat a «${candidate.name}» i s'ha desat com a àlies.`);
+    } catch (err) {
+      setMatchError(err instanceof Error ? err.message : "No s'ha pogut assignar la coincidència");
+    } finally {
+      setAssigningMatchId(null);
+    }
+  }
+
+  function handleMatchSearchSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runMatchSearch(matchQuery, matchPlatform);
   }
 
   return (
@@ -499,6 +606,140 @@ export function AdminPanel() {
                 {importResult.errors.length > 8 ? (
                   <span>I {importResult.errors.length - 8} errors més.</span>
                 ) : null}
+              </div>
+            ) : null}
+
+            {priceMatches ? (
+              <div className="admin-section">
+                <div>
+                  <h3 className="admin-section-title">Coincidències de preus</h3>
+                  <p className="hint">
+                    Els títols del CSV es comparen amb el catàleg mitjançant cerca fuzzy
+                    (FTS5 trigram + similitud). Revisa les coincidències dubtoses o sense
+                    coincidència i assigna'ls el joc correcte: es desarà com a àlies per a
+                    futures importacions.
+                  </p>
+                </div>
+                <div className="admin-stats">
+                  {(["exact", "alias", "fuzzy", "manual", "unmatched"] as PriceMatchStatus[]).map(
+                    (status) => (
+                      <div className="stat" key={status}>
+                        <span className="stat-value">{priceMatches.counts[status] ?? 0}</span>
+                        <span className="source-line">{MATCH_LABELS[status]}</span>
+                      </div>
+                    ),
+                  )}
+                </div>
+
+                {priceMatches.items.length === 0 ? (
+                  <p className="hint">
+                    No hi ha cap coincidència pendent de revisar. Totes les files tenen una
+                    coincidència exacta, per àlies o manual.
+                  </p>
+                ) : (
+                  <div className="admin-list">
+                    {priceMatches.items.map((item) => {
+                      const reviewing = reviewingId === item.id;
+                      const scoreLabel = matchScoreLabel(item.matchScore);
+                      return (
+                        <article className="admin-item" key={item.id}>
+                          <div className="admin-item-head">
+                            <div className="result-actions">
+                              <span
+                                className={`badge ${
+                                  item.matchStatus === "unmatched" ? "subtle" : "physical"
+                                }`}
+                              >
+                                {item.matchStatus === "unmatched"
+                                  ? "Sense coincidència"
+                                  : `Dubtosa${scoreLabel ? ` · ${scoreLabel}` : ""}`}
+                              </span>
+                              <strong>{item.title}</strong>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn ghost small"
+                              onClick={() => startReview(item)}
+                            >
+                              {reviewing ? "Tanca" : "Revisa"}
+                            </button>
+                          </div>
+                          <p className="admin-item-meta">
+                            {item.platform}
+                            {item.priceDate ? ` · ${formatDate(item.priceDate)}` : ""}
+                            {item.matchedTitle && item.matchedTitle !== item.title
+                              ? ` · Proposta: ${item.matchedTitle}`
+                              : ""}
+                          </p>
+                          {reviewing ? (
+                            <div className="admin-match-review">
+                              <form className="admin-invite-form" onSubmit={handleMatchSearchSubmit}>
+                                <input
+                                  className="input"
+                                  type="text"
+                                  aria-label="Cerca un joc per assignar"
+                                  value={matchQuery}
+                                  onChange={(event) => setMatchQuery(event.target.value)}
+                                  placeholder="Títol del joc"
+                                />
+                                <button
+                                  type="submit"
+                                  className="btn ghost"
+                                  disabled={searchingMatch || matchQuery.trim().length < 2}
+                                >
+                                  {searchingMatch ? "Buscant…" : "Cerca"}
+                                </button>
+                              </form>
+                              {matchError ? (
+                                <p className="form-error" role="alert">
+                                  {matchError}
+                                </p>
+                              ) : null}
+                              {matchResults.length > 0 ? (
+                                <div className="admin-match-candidates">
+                                  {matchResults.map((candidate) => {
+                                    const docId = candidateDocumentId(candidate);
+                                    return (
+                                      <div
+                                        className="admin-match-candidate"
+                                        key={`${candidate.source}:${candidate.externalId}`}
+                                      >
+                                        <div>
+                                          <strong>{candidate.name}</strong>
+                                          <p className="admin-item-meta">
+                                            {[
+                                              candidate.platforms[0],
+                                              candidate.releaseDate?.slice(0, 4),
+                                              SOURCE_LABELS[candidate.source] ?? candidate.source,
+                                            ]
+                                              .filter(Boolean)
+                                              .join(" · ")}
+                                          </p>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          className="btn primary small"
+                                          disabled={!docId || assigningMatchId === item.id}
+                                          onClick={() => void assignMatch(item, candidate)}
+                                        >
+                                          {assigningMatchId === item.id ? "Desant…" : "Assigna"}
+                                        </button>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : searchingMatch ? (
+                                <p className="hint">Buscant candidats…</p>
+                              ) : matchQuery.trim().length >= 2 ? (
+                                <p className="hint">Sense resultats per a aquesta cerca.</p>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             ) : null}
 

@@ -21,9 +21,11 @@ const titleCodeProvider = buildTitleCodeProvider();
 
 const app = buildApp({
   db,
+  sqlite,
   providers,
   metadataProviders,
   platformCatalog,
+  launchboxDbPath: config.launchboxDbPath,
   adminEmails: config.adminEmails,
   titleCodeProvider,
   logger: {

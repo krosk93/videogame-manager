@@ -3722,3 +3722,37 @@ select.input option {
   margin: 6px 0 4px;
   padding-left: 18px;
 }
+
+.admin-match-review {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.admin-match-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-match-candidate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(8, 12, 19, 0.45);
+}
+
+.admin-match-candidate > div {
+  min-width: 0;
+}
+
+.admin-match-candidate .admin-item-meta {
+  margin-top: 2px;
+}

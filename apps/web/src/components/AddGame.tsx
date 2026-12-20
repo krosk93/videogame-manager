@@ -48,6 +48,7 @@ function sourceLabel(source: string): string {
   if (source === "igdb") return "IGDB";
   if (source === "title_code") return "Codi de títol";
   if (source === "titlescreen") return "Title Screen";
+  if (source === "game") return "Catàleg local";
   return source;
 }
 

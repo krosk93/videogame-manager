@@ -10,9 +10,11 @@ import {
   type PriceImportRow,
 } from "@vgm/db";
 import { canonicalizePlatform } from "@vgm/providers";
+import type { PriceMatchStatus, ResolvedTitleMatch, SearchService } from "./search";
 
 export interface PricingServiceOptions {
   db: Db;
+  search: SearchService;
   now?: () => Date;
 }
 
@@ -53,9 +55,38 @@ export interface PriceImportResult {
   importedRows: number;
   skippedRows: number;
   totalRows: number;
+  matchedRows: number;
+  reviewRows: number;
   errors: PriceCsvErrorDetail[];
   summary: PriceSummary;
 }
+
+export interface PriceMatchDto {
+  id: string;
+  title: string;
+  platform: string;
+  priceDate: string | null;
+  looseCents: number | null;
+  completeCents: number | null;
+  newCents: number | null;
+  matchStatus: PriceMatchStatus;
+  matchScore: number | null;
+  matchedTitle: string | null;
+  matchedPlatform: string | null;
+  resolvedSource: string | null;
+  resolvedExternalId: string | null;
+  resolvedGameId: string | null;
+  resolutionUpdatedAt: string | null;
+}
+
+export interface PriceMatchList {
+  items: PriceMatchDto[];
+  counts: Record<PriceMatchStatus, number>;
+}
+
+export type SetPriceMatchOutcome =
+  | { ok: true; entry: PriceMatchDto }
+  | { ok: false; error: "PRICE_ENTRY_NOT_FOUND" | "SEARCH_DOCUMENT_NOT_FOUND" };
 
 export interface PriceSummary {
   count: number;
@@ -383,8 +414,86 @@ function latestValue(values: Array<string | null | undefined>): string | null {
   return latest;
 }
 
+function priceMatchDto(entry: PriceEntryRow): PriceMatchDto {
+  return {
+    id: entry.id,
+    title: entry.title,
+    platform: entry.platform,
+    priceDate: entry.priceDate,
+    looseCents: entry.looseCents,
+    completeCents: entry.completeCents,
+    newCents: entry.newCents,
+    matchStatus: (entry.matchStatus as PriceMatchStatus) || "unmatched",
+    matchScore: entry.matchScore ?? null,
+    matchedTitle: entry.matchedTitle ?? null,
+    matchedPlatform: entry.matchedPlatform ?? null,
+    resolvedSource: entry.resolvedSource ?? null,
+    resolvedExternalId: entry.resolvedExternalId ?? null,
+    resolvedGameId: entry.resolvedGameId ?? null,
+    resolutionUpdatedAt: entry.resolutionUpdatedAt ?? null,
+  };
+}
+
+function resolutionFields(
+  match: ResolvedTitleMatch | null,
+  nowIso: string,
+): {
+  matchStatus: PriceMatchStatus;
+  matchScore: number | null;
+  matchedTitle: string | null;
+  matchedPlatform: string | null;
+  resolvedSource: string | null;
+  resolvedExternalId: string | null;
+  resolvedGameId: string | null;
+  resolutionUpdatedAt: string;
+} {
+  if (!match) {
+    return {
+      matchStatus: "unmatched",
+      matchScore: null,
+      matchedTitle: null,
+      matchedPlatform: null,
+      resolvedSource: null,
+      resolvedExternalId: null,
+      resolvedGameId: null,
+      resolutionUpdatedAt: nowIso,
+    };
+  }
+  return {
+    matchStatus: match.status,
+    matchScore: Number(match.score.toFixed(4)),
+    matchedTitle: match.document.title,
+    matchedPlatform: match.document.platform,
+    resolvedSource: match.resolvedSource,
+    resolvedExternalId: match.resolvedExternalId,
+    resolvedGameId: match.resolvedGameId,
+    resolutionUpdatedAt: nowIso,
+  };
+}
+
+function pickBestEntry(entries: PriceEntryRow[], platform: string): PriceEntryRow | null {
+  const platformKey = (canonicalizePlatform(platform) ?? platform).toLowerCase();
+  let best: PriceEntryRow | null = null;
+  for (const entry of entries) {
+    const entryPlatform = (canonicalizePlatform(entry.platform) ?? entry.platform).toLowerCase();
+    if (entryPlatform !== platformKey) continue;
+    if (!best) {
+      best = entry;
+      continue;
+    }
+    const bestScore = best.matchScore ?? 0;
+    const entryScore = entry.matchScore ?? 0;
+    if (entryScore > bestScore) {
+      best = entry;
+    } else if (entryScore === bestScore && (entry.priceDate ?? "") > (best.priceDate ?? "")) {
+      best = entry;
+    }
+  }
+  return best;
+}
+
 export function createPricingService(options: PricingServiceOptions) {
-  const { db } = options;
+  const { db, search } = options;
   const now = options.now ?? (() => new Date());
 
   function getSummary(): PriceSummary {
@@ -436,14 +545,29 @@ export function createPricingService(options: PricingServiceOptions) {
         importedRows: 0,
         skippedRows,
         totalRows: parsed.totalRows,
+        matchedRows: 0,
+        reviewRows: 0,
         errors: parsed.errors,
         summary: getSummary(),
       };
     }
 
+    // Canonical games may have been added since startup; keep the derived index fresh.
+    search.refreshGames();
+
     const importedAt = now().toISOString();
+    let matchedRows = 0;
+    let reviewRows = 0;
+
     db.transaction((tx) => {
       for (const row of parsed.rows) {
+        const match = search.resolveTitle(row.title, row.platform, { limit: 5 });
+        const resolution = resolutionFields(match, importedAt);
+        if (resolution.matchStatus === "unmatched") reviewRows++;
+        else {
+          matchedRows++;
+          if (resolution.matchStatus === "fuzzy") reviewRows++;
+        }
         tx.insert(priceEntries)
           .values({
             id: randomUUID(),
@@ -456,6 +580,7 @@ export function createPricingService(options: PricingServiceOptions) {
             newCents: row.newCents,
             priceDate: row.priceDate,
             importedAt,
+            ...resolution,
           })
           .onConflictDoUpdate({
             target: [priceEntries.titleKey, priceEntries.platform],
@@ -467,6 +592,7 @@ export function createPricingService(options: PricingServiceOptions) {
               newCents: row.newCents,
               priceDate: row.priceDate,
               importedAt,
+              ...resolution,
             },
           })
           .run();
@@ -487,6 +613,8 @@ export function createPricingService(options: PricingServiceOptions) {
       importedRows: parsed.rows.length,
       skippedRows,
       totalRows: parsed.totalRows,
+      matchedRows,
+      reviewRows,
       errors: parsed.errors,
       summary: getSummary(),
     };
@@ -498,9 +626,93 @@ export function createPricingService(options: PricingServiceOptions) {
     return getSummary();
   }
 
+  function listMatches(matchOptions: { status?: "review" | "all"; limit?: number } = {}): PriceMatchList {
+    const rows = db.select().from(priceEntries).orderBy(priceEntries.title).all();
+    const counts: Record<PriceMatchStatus, number> = {
+      exact: 0,
+      alias: 0,
+      fuzzy: 0,
+      manual: 0,
+      unmatched: 0,
+    };
+    for (const row of rows) {
+      const status = (row.matchStatus as PriceMatchStatus) || "unmatched";
+      counts[status] = (counts[status] ?? 0) + 1;
+    }
+    const statusFilter = matchOptions.status ?? "review";
+    const limit = Math.max(1, Math.min(500, matchOptions.limit ?? 100));
+    const filtered = rows
+      .filter((row) => {
+        if (statusFilter === "all") return true;
+        return row.matchStatus === "unmatched" || row.matchStatus === "fuzzy";
+      })
+      .sort((a, b) => {
+        const aUnmatched = a.matchStatus === "unmatched" ? 0 : 1;
+        const bUnmatched = b.matchStatus === "unmatched" ? 0 : 1;
+        if (aUnmatched !== bUnmatched) return aUnmatched - bUnmatched;
+        const aScore = a.matchScore ?? 0;
+        const bScore = b.matchScore ?? 0;
+        if (aScore !== bScore) return aScore - bScore;
+        return a.title.localeCompare(b.title);
+      })
+      .slice(0, limit);
+    return { items: filtered.map(priceMatchDto), counts };
+  }
+
+  function setMatch(entryId: string, documentId: string, saveAlias = true): SetPriceMatchOutcome {
+    const entry = db.select().from(priceEntries).where(eq(priceEntries.id, entryId)).get();
+    if (!entry) return { ok: false, error: "PRICE_ENTRY_NOT_FOUND" };
+    const document = search.getDocument(documentId);
+    if (!document) return { ok: false, error: "SEARCH_DOCUMENT_NOT_FOUND" };
+
+    let resolvedGameId = document.gameId ?? null;
+    if (document.source === "game") {
+      resolvedGameId = document.gameId ?? document.externalId;
+    } else if (document.source === "launchbox") {
+      const launchboxId = Number.parseInt(document.externalId, 10);
+      if (Number.isFinite(launchboxId)) {
+        const game = db
+          .select({ id: games.id })
+          .from(games)
+          .where(eq(games.launchboxId, launchboxId))
+          .get();
+        if (game) resolvedGameId = game.id;
+      }
+    }
+
+    const nowIso = now().toISOString();
+    const updated = {
+      matchStatus: "manual" as const,
+      matchScore: 1,
+      matchedTitle: document.title,
+      matchedPlatform: document.platform,
+      resolvedSource: document.source,
+      resolvedExternalId: document.externalId,
+      resolvedGameId,
+      resolutionUpdatedAt: nowIso,
+    };
+    db.update(priceEntries).set(updated).where(eq(priceEntries.id, entry.id)).run();
+
+    if (saveAlias) {
+      search.addAlias({
+        alias: entry.title,
+        platform: entry.platform,
+        documentId,
+        gameId: resolvedGameId,
+      });
+    }
+
+    return {
+      ok: true,
+      entry: priceMatchDto({ ...entry, ...updated }),
+    };
+  }
+
   function getValuationForUser(userId: string): ValuationSummary {
     const rows = db
       .select({
+        gameId: libraryItems.gameId,
+        launchboxId: games.launchboxId,
         gameName: games.name,
         platform: libraryItems.platform,
         condition: libraryItems.condition,
@@ -524,13 +736,47 @@ export function createPricingService(options: PricingServiceOptions) {
       };
     }
 
+    const byGame = new Map<string, PriceEntryRow[]>();
+    const byLaunchbox = new Map<string, PriceEntryRow[]>();
+    for (const entry of entries) {
+      if (entry.resolvedGameId) {
+        const list = byGame.get(entry.resolvedGameId);
+        if (list) list.push(entry);
+        else byGame.set(entry.resolvedGameId, [entry]);
+      }
+      if (entry.resolvedSource === "launchbox" && entry.resolvedExternalId) {
+        const list = byLaunchbox.get(entry.resolvedExternalId);
+        if (list) list.push(entry);
+        else byLaunchbox.set(entry.resolvedExternalId, [entry]);
+      }
+    }
+
     const index = buildPriceIndex(entries);
     let totalCents = 0;
     let valuedItems = 0;
     let unvaluedItems = 0;
 
     for (const row of rows) {
-      const entry = matchPriceEntry(index, row.gameName, row.platform);
+      const candidates: PriceEntryRow[] = [];
+      const seen = new Set<string>();
+      const pushCandidate = (entry: PriceEntryRow | null | undefined) => {
+        if (!entry || seen.has(entry.id)) return;
+        seen.add(entry.id);
+        candidates.push(entry);
+      };
+
+      if (row.gameId) {
+        for (const entry of byGame.get(row.gameId) ?? []) pushCandidate(entry);
+      }
+      if (row.launchboxId !== null && row.launchboxId !== undefined) {
+        for (const entry of byLaunchbox.get(String(row.launchboxId)) ?? []) pushCandidate(entry);
+      }
+
+      let entry = pickBestEntry(candidates, row.platform);
+      if (!entry) {
+        // Backwards-compatible fallback for legacy rows and manually added titles.
+        entry = matchPriceEntry(index, row.gameName, row.platform);
+      }
       const estimate = entry ? estimatePriceValueCents(entry, row.condition) : null;
       if (estimate !== null) {
         totalCents += estimate;
@@ -556,7 +802,12 @@ export function createPricingService(options: PricingServiceOptions) {
     };
   }
 
-  return { getValuationForUser, getSummary, importCsv, clearPrices };
+  return {
+    getValuationForUser,
+    getSummary,
+    importCsv,
+    clearPrices,
+    listMatches,
+    setMatch,
+  };
 }
-
-export type PricingService = ReturnType<typeof createPricingService>;

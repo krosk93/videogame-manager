@@ -19,6 +19,7 @@ import {
   parsePriceCsv,
   parsePriceDate,
 } from "../src/pricing";
+import { createSearchService } from "../src/search";
 
 const NOW = "2026-12-20T12:00:00.000Z";
 
@@ -67,7 +68,8 @@ function setup() {
     return { row, game };
   };
 
-  return { db, sqlite, userId, addItem };
+  const search = createSearchService({ db, sqlite });
+  return { db, sqlite, search, userId, addItem };
 }
 
 describe("CSV price parsing helpers", () => {
@@ -187,7 +189,7 @@ describe("CSV pricing service", () => {
   });
 
   it("reports valuation as not configured until prices are imported", () => {
-    const service = createPricingService({ db: context.db, now: () => new Date(NOW) });
+    const service = createPricingService({ db: context.db, search: context.search, now: () => new Date(NOW) });
     expect(service.getValuationForUser(context.userId)).toMatchObject({
       configured: false,
       source: null,
@@ -208,7 +210,7 @@ describe("CSV pricing service", () => {
 
   it("imports CSV rows, upserts duplicates, and values only physical library items", () => {
     const importedAt = "2026-12-20T12:00:00.000Z";
-    const service = createPricingService({ db: context.db, now: () => new Date(importedAt) });
+    const service = createPricingService({ db: context.db, search: context.search, now: () => new Date(importedAt) });
     const csv = [
       "game,console,loose_val,complete_val,new_val,date(D/M/Y)",
       "Forspoken,PlayStation 5,5.50,7.41,10.46,14/04/2026",

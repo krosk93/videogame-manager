@@ -26,6 +26,7 @@ import {
   type TitleCodeRow,
   type UserRow,
   type WishlistItemRow,
+  type SqliteDatabase,
 } from "@vgm/db";
 import {
   InvalidBarcodeError,
@@ -52,6 +53,7 @@ import {
   verifyPassword,
 } from "./auth";
 import { PriceCsvError, createPricingService } from "./pricing";
+import { createSearchService } from "./search";
 import {
   createCatalogService,
   type LookupOutcome,
@@ -83,11 +85,14 @@ type RegistrationMode = (typeof REGISTRATION_MODES)[number];
 
 export interface BuildAppOptions {
   db: Db;
+  sqlite: SqliteDatabase;
   providers: BarcodeProvider[];
   /** Metadata providers in priority order (LaunchBox offline first, IGDB fallback). */
   metadataProviders?: GameMetadataProvider[];
   /** LaunchBox distinct-title totals per canonical platform. */
   platformCatalog?: PlatformCatalog;
+  /** LaunchBox SQLite path used to populate the derived fuzzy search index. */
+  launchboxDbPath?: string;
   /** Emails automatically promoted to the admin role. */
   adminEmails?: string[];
   titleCodeProvider?: TitleCodeProvider;
@@ -364,7 +369,7 @@ function itemDto(row: { item: LibraryItemRow; game: GameRow; product: ProductRow
 }
 
 export function buildApp(options: BuildAppOptions) {
-  const { db } = options;
+  const { db, sqlite } = options;
   const cookieSecure = options.cookieSecure ?? false;
   const app = Fastify({ logger: options.logger ?? false });
   const allowedOrigins = options.corsOrigins ?? [];
@@ -374,6 +379,14 @@ export function buildApp(options: BuildAppOptions) {
   for (const email of adminEmails) {
     db.update(users).set({ role: "admin" }).where(eq(users.email, email)).run();
   }
+  const search = createSearchService({
+    db,
+    sqlite,
+    launchboxDbPath: options.launchboxDbPath,
+  });
+  search.refreshGames();
+  search.syncLaunchBoxIfNeeded();
+
   const catalog = createCatalogService({
     db,
     providers: options.providers,
@@ -381,6 +394,7 @@ export function buildApp(options: BuildAppOptions) {
     titleCodeProvider: options.titleCodeProvider,
     negativeCacheTtlMs: options.negativeCacheTtlMs,
     enrichmentRetryMs: options.enrichmentRetryMs,
+    onGameChanged: (gameId) => search.refreshGames(gameId),
   });
 
   function readPlatformTotals(): Record<string, number> {
@@ -391,7 +405,7 @@ export function buildApp(options: BuildAppOptions) {
     }
   }
 
-  const pricing = createPricingService({ db });
+  const pricing = createPricingService({ db, search });
 
   function getRegistrationMode(): RegistrationMode {
     const row = db
@@ -838,6 +852,45 @@ export function buildApp(options: BuildAppOptions) {
     return { summary: pricing.clearPrices() };
   });
 
+  app.get<{ Querystring: { status?: string; limit?: string } }>(
+    "/admin/prices/matches",
+    { preHandler: requireAdmin },
+    async (request) => {
+      const status = request.query?.status === "all" ? "all" : "review";
+      const parsedLimit = Number.parseInt(String(request.query?.limit ?? "100"), 10);
+      const limit = Number.isFinite(parsedLimit) ? parsedLimit : 100;
+      return pricing.listMatches({ status, limit });
+    },
+  );
+
+  app.put<{ Params: { id: string }; Body: Record<string, unknown> }>(
+    "/admin/prices/:id/match",
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      const body = request.body ?? {};
+      const documentId = asText(body.documentId, 200);
+      if (!documentId) {
+        return reply.code(400).send({
+          error: "MISSING_DOCUMENT_ID",
+          message: "Cal indicar el document de cerca a assignar",
+        });
+      }
+      const saveAlias = body.saveAlias !== false;
+      const result = pricing.setMatch(request.params.id, documentId, saveAlias);
+      if (!result.ok) {
+        if (result.error === "PRICE_ENTRY_NOT_FOUND") {
+          return reply
+            .code(404)
+            .send({ error: result.error, message: "El preu no existeix" });
+        }
+        return reply
+          .code(404)
+          .send({ error: result.error, message: "El document de cerca no existeix" });
+      }
+      return { entry: result.entry, summary: pricing.getSummary() };
+    },
+  );
+
   // ---------------------------------------------------------------------------
   // Catalog / barcode lookup
   // ---------------------------------------------------------------------------
@@ -940,7 +993,51 @@ export function buildApp(options: BuildAppOptions) {
         }
       }
 
-      // Priority order: LaunchBox offline first, then IGDB (if configured).
+      // Fuzzy LaunchBox matches come from the derived SQLite FTS5 index first.
+      const launchboxHits = search.search(query, {
+        platform,
+        sources: ["launchbox"],
+        limit,
+      });
+      if (launchboxHits.length > 0) {
+        const launchboxProvider = options.metadataProviders?.find(
+          (provider) => provider.name === "launchbox",
+        );
+        const metadataById = new Map<string, GameMetadata>();
+        if (launchboxProvider?.getGamesByIds) {
+          try {
+            const metadata = await launchboxProvider.getGamesByIds(
+              launchboxHits.map((hit) => hit.document.externalId),
+            );
+            for (const item of metadata) metadataById.set(item.externalId, item);
+          } catch {
+            // Fall back to the minimal index payload below.
+          }
+        }
+        const results = launchboxHits.map((hit) => {
+          const metadata = metadataById.get(hit.document.externalId);
+          if (metadata) return metadata;
+          return {
+            source: "launchbox",
+            externalId: hit.document.externalId,
+            name: hit.document.title,
+            summary: null,
+            coverUrl: null,
+            releaseDate: hit.document.year ? String(hit.document.year) : null,
+            developer: null,
+            publisher: null,
+            genres: [],
+            platforms: hit.document.platform ? [hit.document.platform] : [],
+            esrb: null,
+          } satisfies GameMetadata;
+        });
+        return {
+          results: results.slice(0, limit).map(normalizeMetadataCandidate),
+          source: "launchbox",
+        };
+      }
+
+      // Fallback chain (IGDB, or LaunchBox if no index docs are present).
       for (const provider of options.metadataProviders ?? []) {
         try {
           const results = await provider.searchGames(query, { platform, limit });
@@ -953,6 +1050,31 @@ export function buildApp(options: BuildAppOptions) {
         } catch {
           // A failing provider must not block the next one in the priority chain.
         }
+      }
+
+      // Finally search canonical local games (barcode/manual DB) in the fuzzy index.
+      const localHits = search.search(query, {
+        platform,
+        sources: ["game"],
+        limit,
+      });
+      if (localHits.length > 0) {
+        return {
+          results: localHits.map((hit) => ({
+            source: "game",
+            externalId: hit.document.externalId,
+            name: hit.document.title,
+            summary: null,
+            coverUrl: null,
+            releaseDate: hit.document.year ? String(hit.document.year) : null,
+            developer: null,
+            publisher: null,
+            genres: [],
+            platforms: hit.document.platform ? [hit.document.platform] : [],
+            esrb: null,
+          })),
+          source: "game",
+        };
       }
       return { results: [], source: null };
     },

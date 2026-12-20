@@ -88,6 +88,7 @@ async function createCtx(
   seedCatalog(db);
   const app = buildApp({
     db,
+    sqlite,
     providers: [provider],
     metadataProviders,
     titleCodeProvider: options.titleCodeProvider,
@@ -1846,6 +1847,136 @@ describe("API", () => {
         valuedItems: 0,
         unvaluedItems: 0,
       });
+    });
+  });
+
+  describe("fuzzy price matching and admin review", () => {
+    it("resolves typo titles, exposes review list and saves manual matches as aliases", async () => {
+      const local = await createCtx({ adminEmails: ["admin@example.com"] });
+      try {
+        const admin = await register(local.app, "admin@example.com");
+        const alice = await register(local.app, "alice@example.com");
+
+        const added = await local.app.inject({
+          method: "POST",
+          url: "/library/items/manual",
+          headers: auth(alice.token),
+          payload: {
+            title: "Elden Ring",
+            platform: "PlayStation 5",
+            ownership: "physical",
+            condition: "Molt bo",
+          },
+        });
+        expect(added.statusCode).toBe(201);
+        const gameId = added.json().item.game.id as string;
+
+        const csv = [
+          "game,console,loose_val,complete_val,new_val,date(D/M/Y)",
+          "Eldan Ring,PlayStation 5,10.00,20.00,30.00,14/04/2026",
+        ].join("\n");
+
+        const upload = await local.app.inject({
+          method: "POST",
+          url: "/admin/prices",
+          headers: auth(admin.token),
+          payload: { filename: "typos.csv", csv },
+        });
+        expect(upload.statusCode).toBe(200);
+        expect(upload.json()).toMatchObject({ importedRows: 1, matchedRows: 1, reviewRows: 1 });
+
+        const valued = await local.app.inject({
+          method: "GET",
+          url: "/library/valuation",
+          headers: auth(alice.token),
+        });
+        expect(valued.json()).toMatchObject({
+          configured: true,
+          totalCents: 2000,
+          valuedItems: 1,
+          unvaluedItems: 0,
+        });
+
+        const forbiddenList = await local.app.inject({
+          method: "GET",
+          url: "/admin/prices/matches",
+          headers: auth(alice.token),
+        });
+        expect(forbiddenList.statusCode).toBe(403);
+        const forbiddenMatch = await local.app.inject({
+          method: "PUT",
+          url: "/admin/prices/whatever/match",
+          headers: auth(alice.token),
+          payload: { documentId: `game:${gameId}` },
+        });
+        expect(forbiddenMatch.statusCode).toBe(403);
+
+        const review = await local.app.inject({
+          method: "GET",
+          url: "/admin/prices/matches",
+          headers: auth(admin.token),
+        });
+        expect(review.statusCode).toBe(200);
+        expect(review.json().counts).toMatchObject({ fuzzy: 1, unmatched: 0 });
+        const item = review.json().items[0];
+        expect(item).toMatchObject({
+          title: "Eldan Ring",
+          platform: "PlayStation 5",
+          matchStatus: "fuzzy",
+          matchedTitle: "Elden Ring",
+          resolvedGameId: gameId,
+        });
+
+        const manual = await local.app.inject({
+          method: "PUT",
+          url: `/admin/prices/${item.id}/match`,
+          headers: auth(admin.token),
+          payload: { documentId: `game:${gameId}` },
+        });
+        expect(manual.statusCode).toBe(200);
+        expect(manual.json().entry).toMatchObject({
+          id: item.id,
+          matchStatus: "manual",
+          matchedTitle: "Elden Ring",
+          resolvedGameId: gameId,
+        });
+
+        const missingDoc = await local.app.inject({
+          method: "PUT",
+          url: `/admin/prices/${item.id}/match`,
+          headers: auth(admin.token),
+          payload: { documentId: "game:does-not-exist" },
+        });
+        expect(missingDoc.statusCode).toBe(404);
+        expect(missingDoc.json().error).toBe("SEARCH_DOCUMENT_NOT_FOUND");
+
+        const reviewAfter = await local.app.inject({
+          method: "GET",
+          url: "/admin/prices/matches",
+          headers: auth(admin.token),
+        });
+        expect(reviewAfter.json().items).toHaveLength(0);
+        expect(reviewAfter.json().counts.manual).toBe(1);
+
+        // Re-importing the same typo uses the saved alias, so it no longer needs review.
+        const reupload = await local.app.inject({
+          method: "POST",
+          url: "/admin/prices",
+          headers: auth(admin.token),
+          payload: { filename: "typos.csv", csv },
+        });
+        expect(reupload.json()).toMatchObject({ importedRows: 1, matchedRows: 1, reviewRows: 0 });
+        const all = await local.app.inject({
+          method: "GET",
+          url: "/admin/prices/matches?status=all",
+          headers: auth(admin.token),
+        });
+        expect(all.json().items[0]?.matchStatus).not.toBe("unmatched");
+        expect(all.json().items[0]?.matchStatus).not.toBe("fuzzy");
+      } finally {
+        await local.app.close();
+        local.sqlite.close();
+      }
     });
   });
 
