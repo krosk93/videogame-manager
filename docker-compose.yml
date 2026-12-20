@@ -32,12 +32,10 @@ services:
       BARCODE_LOOKUP_API_KEY: ${BARCODE_LOOKUP_API_KEY:-}
       IGDB_CLIENT_ID: ${IGDB_CLIENT_ID:-}
       IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET:-}
-      # Shared price quotes volume (read-only here; written by the scraper service).
-      PRICE_QUOTES_FILE: /data/prices/quotes.json
-      PRICE_INTERNAL_TOKEN: ${PRICE_INTERNAL_TOKEN:-local-price-scraper}
+      # Comma-separated emails automatically promoted to admin on login/register.
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
     volumes:
       - app-data:/data
-      - price-data:/data/prices:ro
     ports:
       # Publish the API on loopback so the host reverse proxy can route
       # /api/* -> http://127.0.0.1:3001/* (stripping the /api prefix).
@@ -58,71 +56,8 @@ services:
       start_period: 180s
     networks:
       app-net:
-      price-net:
     security_opt:
       - no-new-privileges:true
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  scraper:
-    image: ghcr.io/krosk93/videogame-manager-scraper:${IMAGE_TAG:-latest}
-    build:
-      context: .
-      dockerfile: apps/scraper/Dockerfile
-    restart: unless-stopped
-    init: true
-    stop_grace_period: 20s
-    environment:
-      API_BASE_URL: http://api:3001
-      PRICE_INTERNAL_TOKEN: ${PRICE_INTERNAL_TOKEN:-local-price-scraper}
-      PRICE_QUOTES_FILE: /data/prices/quotes.json
-      # FlareSolverr sidecar solves Cloudflare's challenge (Selenium + undetected-chromedriver).
-      FLARESOLVERR_URL: http://flaresolverr:8191/v1
-      FLARESOLVERR_SESSION: ${FLARESOLVERR_SESSION:-vgm-scraper}
-      # auto = official PriceCharting API if PRICECHARTING_TOKEN is set, otherwise
-      # the free scraper. Values: auto | scraper | api | off.
-      PRICE_SOURCE: ${PRICE_SOURCE:-auto}
-      PRICECHARTING_TOKEN: ${PRICECHARTING_TOKEN:-}
-      PRICE_SCRAPER_CHROME_PATH: ${PRICE_SCRAPER_CHROME_PATH:-}
-      PRICE_SCRAPER_HEADLESS: ${PRICE_SCRAPER_HEADLESS:-0}
-      PRICE_SCRAPER_TIMEOUT_MS: ${PRICE_SCRAPER_TIMEOUT_MS:-45000}
-      PRICE_SCRAPER_MIN_INTERVAL_MS: ${PRICE_SCRAPER_MIN_INTERVAL_MS:-2500}
-      PRICE_SCRAPER_POLL_SECONDS: ${PRICE_SCRAPER_POLL_SECONDS:-30}
-      PRICE_REFRESH_DAYS: ${PRICE_REFRESH_DAYS:-7}
-      PRICE_SCRAPER_FAILURE_BACKOFF_MINUTES: ${PRICE_SCRAPER_FAILURE_BACKOFF_MINUTES:-60}
-    volumes:
-      - price-data:/data/prices
-    depends_on:
-      api:
-        condition: service_healthy
-      flaresolverr:
-        condition: service_started
-    networks:
-      # Only reachable from api; never attached to the proxy-facing app-net.
-      price-net:
-    security_opt:
-      - no-new-privileges:true
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  flaresolverr:
-    image: ghcr.io/flaresolverr/flaresolverr:latest
-    restart: unless-stopped
-    init: true
-    environment:
-      LOG_LEVEL: ${FLARESOLVERR_LOG_LEVEL:-info}
-      TZ: ${TZ:-Europe/Madrid}
-    expose:
-      - "8191"
-    networks:
-      # Internal only: no ports published and not on app-net.
-      price-net:
     logging:
       driver: json-file
       options:
@@ -161,12 +96,6 @@ services:
 
 volumes:
   app-data:
-  price-data:
 
 networks:
-  # Proxy/web facing network (local loopback ports in this dev compose).
   app-net:
-  # Private network for internal price collection (api <-> scraper <-> flaresolverr).
-  # Not `internal: true` because flaresolverr needs outbound internet to reach
-  # PriceCharting; no published ports or proxy attachment keeps it unreachable from outside.
-  price-net:

@@ -1,10 +1,13 @@
 export type Ownership = "physical" | "digital";
 export type ItemStatus = "owned" | "playing" | "completed" | "wishlist";
 
+export type UserRole = "user" | "admin";
+
 export interface User {
   id: string;
   email: string;
   name: string;
+  role: UserRole;
   libraryPublic: boolean;
   shareSlug: string | null;
   createdAt: string;
@@ -87,8 +90,45 @@ export interface ValuationSummary {
   totalPhysicalItems: number;
   valuedItems: number;
   unvaluedItems: number;
-  pendingItems: number;
   updatedAt: string | null;
+}
+
+export type RegistrationMode = "open" | "invite" | "closed";
+
+export interface Invitation {
+  id: string;
+  token: string;
+  note: string | null;
+  createdAt: string;
+  usedAt: string | null;
+  usedByEmail: string | null;
+  status: "active" | "used";
+}
+
+export interface PriceSummary {
+  count: number;
+  platforms: string[];
+  latestPriceDate: string | null;
+  lastImport: {
+    filename: string;
+    totalRows: number;
+    importedRows: number;
+    skippedRows: number;
+    createdAt: string;
+  } | null;
+}
+
+export interface PriceImportErrorDetail {
+  line: number;
+  message: string;
+}
+
+export interface PriceImportResult {
+  importedRows: number;
+  skippedRows: number;
+  totalRows: number;
+  errors: PriceImportErrorDetail[];
+  summary: PriceSummary;
 }
 
 export interface PublicProduct {
@@ -261,11 +301,15 @@ export interface AddManualInput {
 }
 
 export const api = {
-  register(input: { email: string; password: string; name?: string }) {
+  register(input: { email: string; password: string; name?: string; invite?: string }) {
     return request<{ user: User }>("/auth/register", {
       method: "POST",
       body: JSON.stringify(input),
     });
+  },
+
+  registrationMode() {
+    return request<{ mode: RegistrationMode }>("/auth/registration");
   },
 
   login(input: { email: string; password: string }) {
@@ -457,5 +501,52 @@ export const api = {
     return request<ValuationSummary>(
       `/public/libraries/${encodeURIComponent(slug)}/valuation`,
     );
+  },
+
+  adminRegistration() {
+    return request<{ mode: RegistrationMode }>("/admin/registration");
+  },
+
+  updateAdminRegistration(mode: RegistrationMode) {
+    return request<{ mode: RegistrationMode }>("/admin/registration", {
+      method: "PUT",
+      body: JSON.stringify({ mode }),
+    });
+  },
+
+  adminInvitations() {
+    return request<{ mode: RegistrationMode; invitations: Invitation[] }>(
+      "/admin/invitations",
+    );
+  },
+
+  createInvitation(note?: string) {
+    return request<{ invitation: Invitation }>("/admin/invitations", {
+      method: "POST",
+      body: JSON.stringify(note ? { note } : {}),
+    });
+  },
+
+  deleteInvitation(id: string) {
+    return request<{ ok: true }>(`/admin/invitations/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+
+  adminPrices() {
+    return request<{ summary: PriceSummary }>("/admin/prices");
+  },
+
+  uploadPrices(filename: string, csv: string) {
+    return request<PriceImportResult>("/admin/prices", {
+      method: "POST",
+      body: JSON.stringify({ filename, csv }),
+    });
+  },
+
+  clearPrices() {
+    return request<{ summary: PriceSummary }>("/admin/prices", {
+      method: "DELETE",
+    });
   },
 };

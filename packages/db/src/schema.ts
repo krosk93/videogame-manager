@@ -5,6 +5,7 @@ export const users = sqliteTable("users", {
   email: text("email").notNull().unique(),
   name: text("name").notNull(),
   passwordHash: text("password_hash").notNull(),
+  role: text("role").notNull().default("user"),
   shareSlug: text("share_slug"),
   libraryPublic: integer("library_public", { mode: "boolean" }).notNull().default(false),
   createdAt: text("created_at").notNull(),
@@ -172,6 +173,59 @@ export const externalAccounts = sqliteTable(
   (table) => [uniqueIndex("uq_external_account").on(table.userId, table.provider, table.externalId)],
 );
 
+export const appSettings = sqliteTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const invitations = sqliteTable(
+  "invitations",
+  {
+    id: text("id").primaryKey(),
+    token: text("token").notNull().unique(),
+    note: text("note"),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    usedBy: text("used_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: text("created_at").notNull(),
+    usedAt: text("used_at"),
+  },
+  (table) => [index("idx_invitations_created_by").on(table.createdBy)],
+);
+
+export const priceEntries = sqliteTable(
+  "price_entries",
+  {
+    id: text("id").primaryKey(),
+    title: text("title").notNull(),
+    /** Compact, accent-free title used to match library games. */
+    titleKey: text("title_key").notNull(),
+    consoleSlug: text("console_slug").notNull(),
+    platform: text("platform").notNull(),
+    looseCents: integer("loose_cents"),
+    completeCents: integer("complete_cents"),
+    newCents: integer("new_cents"),
+    priceDate: text("price_date"),
+    importedAt: text("imported_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_price_entry_title_platform").on(table.titleKey, table.platform),
+    index("idx_price_entries_platform").on(table.platform),
+  ],
+);
+
+export const priceImports = sqliteTable("price_imports", {
+  id: text("id").primaryKey(),
+  filename: text("filename").notNull(),
+  totalRows: integer("total_rows").notNull(),
+  importedRows: integer("imported_rows").notNull(),
+  skippedRows: integer("skipped_rows").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export type UserRole = "user" | "admin";
 export type UserRow = typeof users.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type GameRow = typeof games.$inferSelect;
@@ -180,3 +234,7 @@ export type LibraryItemRow = typeof libraryItems.$inferSelect;
 export type WishlistItemRow = typeof wishlistItems.$inferSelect;
 export type TitleCodeRow = typeof titleCodes.$inferSelect;
 export type LookupCacheRow = typeof lookupCache.$inferSelect;
+export type AppSettingRow = typeof appSettings.$inferSelect;
+export type InvitationRow = typeof invitations.$inferSelect;
+export type PriceEntryRow = typeof priceEntries.$inferSelect;
+export type PriceImportRow = typeof priceImports.$inferSelect;

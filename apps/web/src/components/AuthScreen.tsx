@@ -1,22 +1,56 @@
-import { useState, type FormEvent } from "react";
-import { api, type User } from "../api";
+import { useEffect, useState, type FormEvent } from "react";
+import { api, type RegistrationMode, type User } from "../api";
 import { LogoMark } from "./Logo";
 
 interface Props {
   onAuthenticated: (user: User) => void;
+  initialRegister?: boolean;
+  initialInviteToken?: string | null;
 }
 
 type Mode = "login" | "register";
 
-export function AuthScreen({ onAuthenticated }: Props) {
-  const [mode, setMode] = useState<Mode>("login");
+export function AuthScreen({
+  onAuthenticated,
+  initialRegister = false,
+  initialInviteToken = null,
+}: Props) {
+  const [mode, setMode] = useState<Mode>(
+    initialInviteToken || initialRegister ? "register" : "login",
+  );
+  const [registrationMode, setRegistrationMode] = useState<RegistrationMode>("open");
+  const [registrationLoaded, setRegistrationLoaded] = useState(false);
+  const [invite, setInvite] = useState(initialInviteToken ?? "");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .registrationMode()
+      .then((res) => {
+        if (cancelled) return;
+        setRegistrationMode(res.mode);
+        if (res.mode === "closed") setMode("login");
+      })
+      .catch(() => {
+        // Keep the default open mode; the register endpoint still validates.
+      })
+      .finally(() => {
+        if (!cancelled) setRegistrationLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const registrationClosed = registrationLoaded && registrationMode === "closed";
+
   function switchMode(next: Mode) {
+    if (next === "register" && (registrationClosed || !registrationLoaded)) return;
     setMode(next);
     setError(null);
   }
@@ -29,7 +63,12 @@ export function AuthScreen({ onAuthenticated }: Props) {
       const res =
         mode === "login"
           ? await api.login({ email, password })
-          : await api.register({ email, password, name: name.trim() || undefined });
+          : await api.register({
+              email,
+              password,
+              name: name.trim() || undefined,
+              invite: invite.trim() || undefined,
+            });
       onAuthenticated(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No s'ha pogut completar l'operació");
@@ -120,10 +159,18 @@ export function AuthScreen({ onAuthenticated }: Props) {
             aria-controls="auth-panel"
             className={`segment ${mode === "register" ? "active" : ""}`}
             onClick={() => switchMode("register")}
+            disabled={!registrationLoaded || registrationClosed}
+            title={registrationClosed ? "El registre està tancat" : undefined}
           >
             Crea un compte
           </button>
         </div>
+
+        {registrationClosed ? (
+          <p className="hint" role="status">
+            El registre de nous comptes està tancat en aquest moment.
+          </p>
+        ) : null}
 
         <div
           id="auth-panel"
@@ -132,6 +179,29 @@ export function AuthScreen({ onAuthenticated }: Props) {
           aria-labelledby={`auth-${mode}-tab`}
         >
           <form className="form" onSubmit={handleSubmit} aria-busy={submitting}>
+            {mode === "register" && registrationMode === "invite" ? (
+              <div className="field">
+                <label className="label" htmlFor="auth-invite">
+                  Codi d'invitació
+                </label>
+                <input
+                  id="auth-invite"
+                  className="input mono"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  required
+                  placeholder="Enganxa aquí el codi de la invitació"
+                  value={invite}
+                  onChange={(event) => setInvite(event.target.value)}
+                />
+                <p className="hint">
+                  El registre és només per invitació. Cada enllaç només es pot fer servir
+                  un cop.
+                </p>
+              </div>
+            ) : null}
+
             {mode === "register" ? (
               <div className="field">
                 <label className="label" htmlFor="auth-name">

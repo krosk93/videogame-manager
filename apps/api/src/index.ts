@@ -24,8 +24,7 @@ const app = buildApp({
   providers,
   metadataProviders,
   platformCatalog,
-  priceQuotesFile: config.priceQuotesFile,
-  priceInternalToken: config.priceInternalToken,
+  adminEmails: config.adminEmails,
   titleCodeProvider,
   logger: {
     level: "info",
@@ -73,7 +72,7 @@ try {
       barcodeProviders: providers.map((provider) => provider.name),
       metadataProviders: metadataProviders.map((provider) => provider.name),
       titleCodeProvider: titleCodeProvider?.name ?? null,
-      priceQuotesFile: config.priceQuotesFile,
+      adminsConfigured: config.adminEmails.length,
     },
     "API a punt",
   );

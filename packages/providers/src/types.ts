@@ -55,30 +55,3 @@ export interface GameMetadataProvider {
   name: string;
   searchGames(query: string, options?: GameMetadataSearchOptions): Promise<GameMetadata[]>;
 }
-
-export interface GamePriceLookupInput {
-  title: string;
-  platform: string;
-  region?: string | null;
-  /** Optional EAN/UPC for an exact product match. */
-  upc?: string | null;
-}
-
-/** Price quote for one game on one platform (amounts in cents). */
-export interface GamePriceQuote {
-  source: string;
-  productId: string;
-  productName: string;
-  consoleName: string;
-  loosePriceCents: number | null;
-  cibPriceCents: number | null;
-  newPriceCents: number | null;
-  currency: string;
-  raw?: unknown;
-}
-
-export interface GamePriceProvider {
-  name: string;
-  lookup(input: GamePriceLookupInput): Promise<GamePriceQuote | null>;
-  close?(): Promise<void>;
-}

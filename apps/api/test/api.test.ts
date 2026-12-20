@@ -1,6 +1,3 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { libraryItems, openDatabase, seedCatalog, type Db } from "@vgm/db";
@@ -16,11 +13,6 @@ import {
   type TitleCodeProvider,
 } from "@vgm/providers";
 import type { PlatformCatalog } from "@vgm/launchbox";
-import {
-  emptyQuotesSnapshot,
-  priceQuoteKey,
-  writeQuotesSnapshot,
-} from "@vgm/price-store";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app";
 import { normalizeStoredPlatforms } from "../src/catalog";
@@ -87,8 +79,7 @@ async function createCtx(
     metadataProviders?: FakeMetadataProvider[];
     titleCodeProvider?: TitleCodeProvider;
     platformCatalog?: PlatformCatalog;
-    priceQuotesFile?: string;
-    priceInternalToken?: string;
+    adminEmails?: string[];
   } = {},
 ): Promise<Ctx> {
   const provider = new FakeProvider();
@@ -101,10 +92,7 @@ async function createCtx(
     metadataProviders,
     titleCodeProvider: options.titleCodeProvider,
     platformCatalog: options.platformCatalog,
-    priceQuotesFile:
-      options.priceQuotesFile ??
-      path.join(os.tmpdir(), `vgm-test-quotes-${Date.now()}-${Math.random()}.json`),
-    priceInternalToken: options.priceInternalToken ?? "test-internal-token",
+    adminEmails: options.adminEmails,
     negativeCacheTtlMs: 60_000,
     enrichmentRetryMs: 60_000,
   });
@@ -127,7 +115,7 @@ async function register(app: FastifyInstance, email = "alice@example.com") {
   expect(res.statusCode).toBe(201);
   const body = res.json() as {
     token?: unknown;
-    user: { id: string; email: string; name: string };
+    user: { id: string; email: string; name: string; role: "user" | "admin" };
   };
   expect(body.token).toBeUndefined();
   const setCookie = res.headers["set-cookie"];
@@ -1634,22 +1622,42 @@ describe("API", () => {
   });
 
   describe("library valuation", () => {
-    it("reads shared snapshot quotes, serves public valuation and exposes internal targets", async () => {
-      const dir = mkdtempSync(path.join(os.tmpdir(), "vgm-api-valuation-"));
-      const quotesFile = path.join(dir, "quotes.json");
-      const local = await createCtx({
-        priceQuotesFile: quotesFile,
-        priceInternalToken: "test-internal-token",
-      });
+    it("lets admins upload CSV prices and serves private/public valuations from them", async () => {
+      const local = await createCtx({ adminEmails: ["admin@example.com"] });
       try {
-        const unauth = await local.app.inject({ method: "GET", url: "/library/valuation" });
-        expect(unauth.statusCode).toBe(401);
+        const admin = await register(local.app, "admin@example.com");
+        expect(admin.user.role).toBe("admin");
+        const alice = await register(local.app, "alice@example.com");
+        expect(alice.user.role).toBe("user");
 
-        const { token } = await register(local.app);
+        const unauthValuation = await local.app.inject({
+          method: "GET",
+          url: "/library/valuation",
+        });
+        expect(unauthValuation.statusCode).toBe(401);
+        const unauthAdmin = await local.app.inject({ method: "GET", url: "/admin/prices" });
+        expect(unauthAdmin.statusCode).toBe(401);
+        const forbiddenPrices = await local.app.inject({
+          method: "GET",
+          url: "/admin/prices",
+          headers: auth(alice.token),
+        });
+        expect(forbiddenPrices.statusCode).toBe(403);
+        const forbiddenUpload = await local.app.inject({
+          method: "POST",
+          url: "/admin/prices",
+          headers: auth(alice.token),
+          payload: {
+            filename: "prices.csv",
+            csv: "game,console,loose_val,complete_val,new_val,date(D/M/Y)\nForspoken,PlayStation 5,5.50,7.41,10.46,14/04/2026",
+          },
+        });
+        expect(forbiddenUpload.statusCode).toBe(403);
+
         const physical = await local.app.inject({
           method: "POST",
           url: "/library/items/manual",
-          headers: auth(token),
+          headers: auth(alice.token),
           payload: {
             title: "Forspoken",
             platform: "PlayStation 5",
@@ -1659,11 +1667,22 @@ describe("API", () => {
           },
         });
         expect(physical.statusCode).toBe(201);
-        const physicalGameId = physical.json().item.game.id as string;
+        const snes = await local.app.inject({
+          method: "POST",
+          url: "/library/items/manual",
+          headers: auth(alice.token),
+          payload: {
+            title: "Super Mario Bros.",
+            platform: "Super Nintendo Entertainment System",
+            ownership: "physical",
+            condition: "Nou",
+          },
+        });
+        expect(snes.statusCode).toBe(201);
         const digital = await local.app.inject({
           method: "POST",
           url: "/library/items/manual",
-          headers: auth(token),
+          headers: auth(alice.token),
           payload: {
             title: "Forspoken Digital",
             platform: "PlayStation 5",
@@ -1673,64 +1692,90 @@ describe("API", () => {
         });
         expect(digital.statusCode).toBe(201);
 
-        // No snapshot yet -> pricing service not connected.
-        const disabled = await local.app.inject({
+        const beforeUpload = await local.app.inject({
           method: "GET",
           url: "/library/valuation",
-          headers: auth(token),
+          headers: auth(alice.token),
         });
-        expect(disabled.statusCode).toBe(200);
-        expect(disabled.json()).toMatchObject({
+        expect(beforeUpload.statusCode).toBe(200);
+        expect(beforeUpload.json()).toMatchObject({
           configured: false,
-          totalPhysicalItems: 1,
-          pendingItems: 0,
+          source: null,
+          totalCents: 0,
+          totalPhysicalItems: 2,
+          valuedItems: 0,
+          unvaluedItems: 2,
         });
 
-        const snapshot = emptyQuotesSnapshot(
-          true,
-          "pricecharting",
-          "2026-12-20T12:00:00.000Z",
-        );
-        snapshot.quotes[priceQuoteKey(physicalGameId, "PlayStation 5", "PAL")] = {
-          gameId: physicalGameId,
-          platform: "PlayStation 5",
-          regionKey: "PAL",
-          status: "matched",
-          productId: "4949976",
-          productName: "Forspoken",
-          consoleName: "PAL Playstation 5",
-          loosePriceCents: 550,
-          cibPriceCents: 741,
-          newPriceCents: 1046,
-          currency: "USD",
-          fetchedAt: "2026-12-20T12:00:00.000Z",
-          expiresAt: "2026-12-27T12:00:00.000Z",
-          updatedAt: "2026-12-20T12:00:00.000Z",
-        };
-        writeQuotesSnapshot(quotesFile, snapshot);
+        const invalidHeader = await local.app.inject({
+          method: "POST",
+          url: "/admin/prices",
+          headers: auth(admin.token),
+          payload: { filename: "bad.csv", csv: "name,platform\nForspoken,PS5" },
+        });
+        expect(invalidHeader.statusCode).toBe(400);
+        expect(invalidHeader.json().error).toBe("INVALID_PRICE_CSV");
+        const emptyCsv = await local.app.inject({
+          method: "POST",
+          url: "/admin/prices",
+          headers: auth(admin.token),
+          payload: { filename: "empty.csv", csv: "   " },
+        });
+        expect(emptyCsv.statusCode).toBe(400);
+
+        const upload = await local.app.inject({
+          method: "POST",
+          url: "/admin/prices",
+          headers: auth(admin.token),
+          payload: {
+            filename: "game_prices.csv",
+            csv: [
+              "game,console,loose_val,complete_val,new_val,date(D/M/Y)",
+              "Forspoken,PlayStation 5,5.50,7.41,10.46,14/04/2026",
+              "Super Mario Bros.,super-nintendo,50.00,120.50,N/A,14/04/2026",
+              "Bad Row,nes,oops,1,2,14/04/2026",
+            ].join("\n"),
+          },
+        });
+        expect(upload.statusCode).toBe(200);
+        expect(upload.json()).toMatchObject({
+          importedRows: 2,
+          skippedRows: 1,
+          totalRows: 3,
+          summary: {
+            count: 2,
+            latestPriceDate: "2026-04-14",
+            lastImport: {
+              filename: "game_prices.csv",
+              totalRows: 3,
+              importedRows: 2,
+              skippedRows: 1,
+            },
+          },
+        });
+        expect(upload.json().errors).toHaveLength(1);
 
         const valued = await local.app.inject({
           method: "GET",
           url: "/library/valuation",
-          headers: auth(token),
+          headers: auth(alice.token),
         });
         expect(valued.statusCode).toBe(200);
-        expect(valued.json()).toMatchObject({
+        expect(valued.json()).toEqual({
           configured: true,
-          source: "pricecharting",
+          source: "csv",
           currency: "USD",
-          totalCents: 741,
-          totalPhysicalItems: 1,
-          valuedItems: 1,
+          totalCents: 741 + 12050,
+          totalPhysicalItems: 2,
+          valuedItems: 2,
           unvaluedItems: 0,
-          pendingItems: 0,
-          updatedAt: "2026-12-20T12:00:00.000Z",
+          updatedAt: "2026-04-14",
         });
 
         const share = await local.app.inject({
           method: "PUT",
           url: "/share",
-          headers: auth(token),
+          headers: auth(alice.token),
           payload: { public: true, slug: "valuation-games" },
         });
         expect(share.statusCode).toBe(200);
@@ -1740,9 +1785,11 @@ describe("API", () => {
         });
         expect(publicValuation.statusCode).toBe(200);
         expect(publicValuation.json()).toMatchObject({
-          totalCents: 741,
-          valuedItems: 1,
-          totalPhysicalItems: 1,
+          configured: true,
+          source: "csv",
+          totalCents: 741 + 12050,
+          valuedItems: 2,
+          totalPhysicalItems: 2,
         });
         const unknown = await local.app.inject({
           method: "GET",
@@ -1750,40 +1797,40 @@ describe("API", () => {
         });
         expect(unknown.statusCode).toBe(404);
 
-        // Internal target list used by the scraper container.
-        const noToken = await local.app.inject({
+        const adminSummary = await local.app.inject({
           method: "GET",
-          url: "/internal/price-targets",
+          url: "/admin/prices",
+          headers: auth(admin.token),
         });
-        expect(noToken.statusCode).toBe(401);
-        const wrongToken = await local.app.inject({
+        expect(adminSummary.statusCode).toBe(200);
+        expect(adminSummary.json().summary).toMatchObject({ count: 2 });
+
+        const cleared = await local.app.inject({
+          method: "DELETE",
+          url: "/admin/prices",
+          headers: auth(admin.token),
+        });
+        expect(cleared.statusCode).toBe(200);
+        expect(cleared.json().summary).toMatchObject({ count: 0, lastImport: null });
+        const afterClear = await local.app.inject({
           method: "GET",
-          url: "/internal/price-targets",
-          headers: { authorization: "Bearer wrong" },
+          url: "/library/valuation",
+          headers: auth(alice.token),
         });
-        expect(wrongToken.statusCode).toBe(401);
-        const targets = await local.app.inject({
-          method: "GET",
-          url: "/internal/price-targets",
-          headers: { authorization: "Bearer test-internal-token" },
-        });
-        expect(targets.statusCode).toBe(200);
-        expect(targets.json().targets).toHaveLength(1);
-        expect(targets.json().targets[0]).toMatchObject({
-          gameId: physicalGameId,
-          title: "Forspoken",
-          platform: "PlayStation 5",
-          region: "PAL ES",
-          regionKey: "PAL",
+        expect(afterClear.json()).toMatchObject({
+          configured: false,
+          totalCents: 0,
+          totalPhysicalItems: 2,
+          valuedItems: 0,
+          unvaluedItems: 2,
         });
       } finally {
         await local.app.close();
         local.sqlite.close();
-        rmSync(dir, { recursive: true, force: true });
       }
     });
 
-    it("reports pricing as not configured when no shared snapshot exists", async () => {
+    it("reports pricing as not configured when no CSV prices have been imported", async () => {
       const { app } = ctx;
       const { token } = await register(app);
       const res = await app.inject({
@@ -1797,8 +1844,198 @@ describe("API", () => {
         source: null,
         totalCents: 0,
         valuedItems: 0,
-        pendingItems: 0,
+        unvaluedItems: 0,
       });
+    });
+  });
+
+  describe("admin registration controls and invitations", () => {
+    it("switches open/invite/closed modes and consumes single-use invitation links", async () => {
+      const local = await createCtx({ adminEmails: ["admin@example.com"] });
+      try {
+        const admin = await register(local.app, "admin@example.com");
+        const regular = await register(local.app, "bob@example.com");
+
+        const initial = await local.app.inject({ method: "GET", url: "/auth/registration" });
+        expect(initial.statusCode).toBe(200);
+        expect(initial.json()).toEqual({ mode: "open" });
+
+        for (const request of [
+          { method: "GET" as const, url: "/admin/registration" },
+          { method: "PUT" as const, url: "/admin/registration", payload: { mode: "closed" } },
+          { method: "GET" as const, url: "/admin/invitations" },
+          { method: "POST" as const, url: "/admin/invitations", payload: {} },
+        ]) {
+          const res = await local.app.inject({
+            ...request,
+            headers: auth(regular.token),
+          });
+          expect(res.statusCode, `${request.method} ${request.url}`).toBe(403);
+        }
+
+        const adminGet = await local.app.inject({
+          method: "GET",
+          url: "/admin/registration",
+          headers: auth(admin.token),
+        });
+        expect(adminGet.json()).toEqual({ mode: "open" });
+
+        const invalidMode = await local.app.inject({
+          method: "PUT",
+          url: "/admin/registration",
+          headers: auth(admin.token),
+          payload: { mode: "sometimes" },
+        });
+        expect(invalidMode.statusCode).toBe(400);
+        expect(invalidMode.json().error).toBe("INVALID_REGISTRATION_MODE");
+
+        const toInvite = await local.app.inject({
+          method: "PUT",
+          url: "/admin/registration",
+          headers: auth(admin.token),
+          payload: { mode: "invite" },
+        });
+        expect(toInvite.statusCode).toBe(200);
+        expect(toInvite.json()).toEqual({ mode: "invite" });
+        const publicMode = await local.app.inject({ method: "GET", url: "/auth/registration" });
+        expect(publicMode.json()).toEqual({ mode: "invite" });
+
+        const noInvite = await local.app.inject({
+          method: "POST",
+          url: "/auth/register",
+          payload: { email: "new@example.com", password: "password123" },
+        });
+        expect(noInvite.statusCode).toBe(403);
+        expect(noInvite.json().error).toBe("INVITATION_REQUIRED");
+        const badInvite = await local.app.inject({
+          method: "POST",
+          url: "/auth/register",
+          payload: { email: "new@example.com", password: "password123", invite: "nope" },
+        });
+        expect(badInvite.statusCode).toBe(400);
+        expect(badInvite.json().error).toBe("INVALID_INVITATION");
+
+        const created = await local.app.inject({
+          method: "POST",
+          url: "/admin/invitations",
+          headers: auth(admin.token),
+          payload: { note: "amic" },
+        });
+        expect(created.statusCode).toBe(201);
+        const invitation = created.json().invitation as {
+          id: string;
+          token: string;
+          note: string;
+          status: string;
+        };
+        expect(invitation.token).toMatch(/^[A-Za-z0-9_-]{20,}$/);
+        expect(invitation).toMatchObject({ note: "amic", status: "active" });
+
+        const listActive = await local.app.inject({
+          method: "GET",
+          url: "/admin/invitations",
+          headers: auth(admin.token),
+        });
+        expect(listActive.json().mode).toBe("invite");
+        expect(listActive.json().invitations).toHaveLength(1);
+        expect(listActive.json().invitations[0]).toMatchObject({
+          id: invitation.id,
+          note: "amic",
+          status: "active",
+          usedByEmail: null,
+        });
+
+        const invited = await local.app.inject({
+          method: "POST",
+          url: "/auth/register",
+          payload: {
+            email: "invitee@example.com",
+            password: "password123",
+            name: "Invitada",
+            invite: invitation.token,
+          },
+        });
+        expect(invited.statusCode).toBe(201);
+        expect(invited.json().user.role).toBe("user");
+
+        const reuse = await local.app.inject({
+          method: "POST",
+          url: "/auth/register",
+          payload: {
+            email: "invitee2@example.com",
+            password: "password123",
+            invite: invitation.token,
+          },
+        });
+        expect(reuse.statusCode).toBe(400);
+        expect(reuse.json().error).toBe("INVALID_INVITATION");
+
+        const listUsed = await local.app.inject({
+          method: "GET",
+          url: "/admin/invitations",
+          headers: auth(admin.token),
+        });
+        expect(listUsed.json().invitations[0]).toMatchObject({
+          id: invitation.id,
+          status: "used",
+          usedByEmail: "invitee@example.com",
+        });
+
+        const remove = await local.app.inject({
+          method: "DELETE",
+          url: `/admin/invitations/${invitation.id}`,
+          headers: auth(admin.token),
+        });
+        expect(remove.statusCode).toBe(200);
+        const missing = await local.app.inject({
+          method: "DELETE",
+          url: `/admin/invitations/${invitation.id}`,
+          headers: auth(admin.token),
+        });
+        expect(missing.statusCode).toBe(404);
+
+        const secondInvite = await local.app.inject({
+          method: "POST",
+          url: "/admin/invitations",
+          headers: auth(admin.token),
+          payload: {},
+        });
+        const secondToken = secondInvite.json().invitation.token as string;
+        const toClosed = await local.app.inject({
+          method: "PUT",
+          url: "/admin/registration",
+          headers: auth(admin.token),
+          payload: { mode: "closed" },
+        });
+        expect(toClosed.json()).toEqual({ mode: "closed" });
+        const blocked = await local.app.inject({
+          method: "POST",
+          url: "/auth/register",
+          payload: {
+            email: "closed@example.com",
+            password: "password123",
+            invite: secondToken,
+          },
+        });
+        expect(blocked.statusCode).toBe(403);
+        expect(blocked.json().error).toBe("REGISTRATION_CLOSED");
+
+        await local.app.inject({
+          method: "PUT",
+          url: "/admin/registration",
+          headers: auth(admin.token),
+          payload: { mode: "open" },
+        });
+        const reopened = await local.app.inject({
+          method: "POST",
+          url: "/auth/register",
+          payload: { email: "free@example.com", password: "password123" },
+        });
+        expect(reopened.statusCode).toBe(201);
+      } finally {
+        await local.app.close();
+        local.sqlite.close();
+      }
     });
   });
 

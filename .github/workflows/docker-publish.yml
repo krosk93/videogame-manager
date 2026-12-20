@@ -27,9 +27,6 @@ jobs:
           - name: api
             image: videogame-manager-api
             dockerfile: apps/api/Dockerfile
-          - name: scraper
-            image: videogame-manager-scraper
-            dockerfile: apps/scraper/Dockerfile
           - name: web
             image: videogame-manager-web
             dockerfile: apps/web/Dockerfile
@@ -109,11 +106,9 @@ jobs:
             --arg owner "$OWNER" \
             --arg api_image "ghcr.io/${OWNER}/videogame-manager-api:latest" \
             --arg web_image "ghcr.io/${OWNER}/videogame-manager-web:latest" \
-            --arg scraper_image "ghcr.io/${OWNER}/videogame-manager-scraper:latest" \
             --arg api_sha_image "ghcr.io/${OWNER}/videogame-manager-api:sha-${SHORT_SHA}" \
             --arg web_sha_image "ghcr.io/${OWNER}/videogame-manager-web:sha-${SHORT_SHA}" \
-            --arg scraper_sha_image "ghcr.io/${OWNER}/videogame-manager-scraper:sha-${SHORT_SHA}" \
-            '{event: $event, repository: $repository, sha: $sha, short_sha: $short_sha, ref: $ref, run_url: $run_url, tag: "latest", images: [{name: "api", image: $api_image, sha_image: $api_sha_image}, {name: "web", image: $web_image, sha_image: $web_sha_image}, {name: "scraper", image: $scraper_image, sha_image: $scraper_sha_image}]}')"
+            '{event: $event, repository: $repository, sha: $sha, short_sha: $short_sha, ref: $ref, run_url: $run_url, tag: "latest", images: [{name: "api", image: $api_image, sha_image: $api_sha_image}, {name: "web", image: $web_image, sha_image: $web_sha_image}]}')"
 
           args=(
             --silent --show-error --fail-with-body

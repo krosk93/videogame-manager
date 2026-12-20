@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type LibraryItem, type User, type WishlistItem } from "../api";
 import { AddGame } from "./AddGame";
+import { AdminPanel } from "./AdminPanel";
 import { Library } from "./Library";
 import { LogoMark } from "./Logo";
 import { SharePanel } from "./SharePanel";
@@ -11,7 +12,7 @@ interface Props {
   onLoggedOut: () => void;
 }
 
-type View = "library" | "wishlist" | "share";
+type View = "library" | "wishlist" | "share" | "admin";
 
 export function Dashboard({ user, onLoggedOut }: Props) {
   const [view, setView] = useState<View>("library");
@@ -181,6 +182,16 @@ export function Dashboard({ user, onLoggedOut }: Props) {
           >
             Compartir
           </button>
+          {user.role === "admin" ? (
+            <button
+              type="button"
+              className={`nav-tab ${view === "admin" ? "active" : ""}`}
+              onClick={() => setView("admin")}
+              aria-current={view === "admin" ? "page" : undefined}
+            >
+              Admin
+            </button>
+          ) : null}
         </nav>
 
         <div className="user-area">
@@ -226,6 +237,10 @@ export function Dashboard({ user, onLoggedOut }: Props) {
             onMove={handleMoveWishlist}
             onUpdated={handleWishlistUpdated}
           />
+        </main>
+      ) : view === "admin" && user.role === "admin" ? (
+        <main id="main-content" className="layout single" tabIndex={-1}>
+          <AdminPanel />
         </main>
       ) : (
         <main id="main-content" className="layout single" tabIndex={-1}>

@@ -1,23 +1,18 @@
-import { and, eq } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import {
   games,
   libraryItems,
-  products,
+  priceEntries,
+  priceImports,
   type Db,
+  type PriceEntryRow,
+  type PriceImportRow,
 } from "@vgm/db";
-import {
-  priceQuoteKey,
-  priceRegionKey,
-  readQuotesSnapshot,
-  type PriceTarget,
-  type StoredPriceQuote,
-} from "@vgm/price-store";
 import { canonicalizePlatform } from "@vgm/providers";
 
 export interface PricingServiceOptions {
   db: Db;
-  /** Shared JSON snapshot written by the scraper container (mounted read-only). */
-  quotesFile: string;
   now?: () => Date;
 }
 
@@ -29,21 +24,67 @@ export interface ValuationSummary {
   totalPhysicalItems: number;
   valuedItems: number;
   unvaluedItems: number;
-  pendingItems: number;
   updatedAt: string | null;
 }
 
-interface PhysicalRow {
-  itemId: string;
-  gameId: string;
-  gameName: string;
-  platform: string;
-  region: string | null;
-  condition: string | null;
-  productRegion: string | null;
-  productCode: string | null;
-  productGtin: string | null;
+export interface PriceCsvErrorDetail {
+  line: number;
+  message: string;
 }
+
+export interface ParsedPriceRow {
+  title: string;
+  titleKey: string;
+  consoleSlug: string;
+  platform: string;
+  looseCents: number | null;
+  completeCents: number | null;
+  newCents: number | null;
+  priceDate: string | null;
+}
+
+export interface ParsedPriceCsv {
+  rows: ParsedPriceRow[];
+  errors: PriceCsvErrorDetail[];
+  totalRows: number;
+}
+
+export interface PriceImportResult {
+  importedRows: number;
+  skippedRows: number;
+  totalRows: number;
+  errors: PriceCsvErrorDetail[];
+  summary: PriceSummary;
+}
+
+export interface PriceSummary {
+  count: number;
+  platforms: string[];
+  latestPriceDate: string | null;
+  lastImport: {
+    filename: string;
+    totalRows: number;
+    importedRows: number;
+    skippedRows: number;
+    createdAt: string;
+  } | null;
+}
+
+export class PriceCsvError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PriceCsvError";
+  }
+}
+
+const CSV_HEADER = "game,console,loose_val,complete_val,new_val,date(D/M/Y)";
+const USD_CURRENCY = "USD";
+
+const CONSOLE_PLATFORM_OVERRIDES: Record<string, string> = {
+  "super-nintendo": "Super Nintendo Entertainment System",
+  nes: "Nintendo Entertainment System",
+  "nintendo-64": "Nintendo 64",
+};
 
 function normalizeText(value: string): string {
   return value
@@ -57,156 +98,465 @@ function positivePrice(value: number | null | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
 }
 
-/**
- * Turns PriceCharting condition tiers into one approximate number for our
- * condition field. Missing/unknown conditions default to complete-in-box,
- * falling back to loose, then new.
- */
-export function estimateQuoteValueCents(
-  quote: Pick<
-    StoredPriceQuote,
-    "status" | "loosePriceCents" | "cibPriceCents" | "newPriceCents"
-  >,
-  condition: string | null | undefined,
-): number | null {
-  if (quote.status !== "matched") return null;
-  const loose = positivePrice(quote.loosePriceCents);
-  const cib = positivePrice(quote.cibPriceCents);
-  const newPrice = positivePrice(quote.newPriceCents);
-  const conditionKey = condition ? normalizeText(condition) : "";
-
-  if (conditionKey === "nou" || conditionKey === "new" || conditionKey === "sealed") {
-    return newPrice ?? cib ?? loose;
-  }
-  if (conditionKey === "acceptable") {
-    return loose ?? cib ?? newPrice;
-  }
-  return cib ?? loose ?? newPrice;
+/** Compact accent-free title key used to match CSV rows with library games. */
+export function normalizePriceTitle(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "")
+    .trim();
 }
 
-export function createPricingService(options: PricingServiceOptions) {
-  const { db, quotesFile } = options;
-  const now = options.now ?? (() => new Date());
+/** Maps PriceCharting-style console slugs (super-nintendo, nes…) to canonical platforms. */
+export function mapConsoleToPlatform(raw: string): string {
+  const slug = raw.trim().toLowerCase();
+  const override = CONSOLE_PLATFORM_OVERRIDES[slug];
+  if (override) return override;
+  const spaced = slug.replace(/[_/-]+/g, " ").replace(/\s+/g, " ").trim();
+  return canonicalizePlatform(spaced) ?? raw.trim();
+}
 
-  function loadPhysicalRows(userId?: string): PhysicalRow[] {
-    const query = db
-      .select({
-        itemId: libraryItems.id,
-        gameId: games.id,
-        gameName: games.name,
-        platform: libraryItems.platform,
-        region: libraryItems.region,
-        condition: libraryItems.condition,
-        productRegion: products.region,
-        productCode: products.code,
-        productGtin: products.gtin,
-      })
-      .from(libraryItems)
-      .innerJoin(games, eq(libraryItems.gameId, games.id))
-      .leftJoin(products, eq(libraryItems.productId, products.id));
-    return (
-      userId
-        ? query
-            .where(
-              and(eq(libraryItems.userId, userId), eq(libraryItems.ownership, "physical")),
-            )
-            .all()
-        : query.where(eq(libraryItems.ownership, "physical")).all()
+export function parsePriceCents(
+  raw: string,
+): { ok: true; cents: number | null } | { ok: false } {
+  const trimmed = raw.trim();
+  if (!trimmed || /^n\/?a$/i.test(trimmed) || trimmed === "-") {
+    return { ok: true, cents: null };
+  }
+  const cleaned = trimmed.replace(/^\$/, "").replace(/,/g, "");
+  if (!/^\d+(?:\.\d+)?$/.test(cleaned)) return { ok: false };
+  const cents = Math.round(Number(cleaned) * 100);
+  if (!Number.isFinite(cents) || cents < 0) return { ok: false };
+  return { ok: true, cents };
+}
+
+export function parsePriceDate(
+  raw: string,
+): { ok: true; date: string | null } | { ok: false } {
+  const trimmed = raw.trim();
+  if (!trimmed || /^n\/?a$/i.test(trimmed)) return { ok: true, date: null };
+
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(trimmed);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    return validDate(year, month, day);
+  }
+
+  const dmyMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmed);
+  if (!dmyMatch) return { ok: false };
+  return validDate(Number(dmyMatch[3]), Number(dmyMatch[2]), Number(dmyMatch[1]));
+}
+
+function validDate(
+  year: number,
+  month: number,
+  day: number,
+): { ok: true; date: string } | { ok: false } {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return { ok: false };
+  }
+  return {
+    ok: true,
+    date: `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+  };
+}
+
+/** Minimal RFC 4180 CSV parser (quoted fields, escaped quotes, CRLF/LF, UTF-8 BOM). */
+function parseCsvRecords(text: string): string[][] {
+  const input = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const records: string[][] = [];
+  let record: string[] = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < input.length; i++) {
+    const char = input[i]!;
+    if (inQuotes) {
+      if (char === '"') {
+        if (input[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += char;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inQuotes = true;
+    } else if (char === ",") {
+      record.push(field);
+      field = "";
+    } else if (char === "\n" || char === "\r") {
+      if (char === "\r" && input[i + 1] === "\n") i++;
+      record.push(field);
+      records.push(record);
+      record = [];
+      field = "";
+    } else {
+      field += char;
+    }
+  }
+
+  if (field.length > 0 || record.length > 0) {
+    record.push(field);
+    records.push(record);
+  }
+
+  return records.filter((cells) => cells.some((cell) => cell.trim().length > 0));
+}
+
+function normalizeHeader(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, "_");
+}
+
+function findColumn(header: string[], aliases: readonly string[]): number {
+  return header.findIndex((column) => aliases.includes(column));
+}
+
+export function parsePriceCsv(csv: string): ParsedPriceCsv {
+  const records = parseCsvRecords(csv);
+  if (records.length === 0) throw new PriceCsvError("El fitxer CSV és buit");
+
+  const header = records[0]!.map(normalizeHeader);
+  const gameIndex = findColumn(header, ["game", "title", "product_name", "product-name"]);
+  const consoleIndex = findColumn(header, ["console", "console_name", "console-name", "platform"]);
+  const looseIndex = findColumn(header, ["loose_val", "loose", "loose_price", "loose-price"]);
+  const completeIndex = findColumn(header, [
+    "complete_val",
+    "complete",
+    "complete_price",
+    "cib_val",
+    "cib",
+    "cib_price",
+    "cib-price",
+  ]);
+  const newIndex = findColumn(header, ["new_val", "new", "new_price", "new-price"]);
+  const dateIndex = findColumn(header, ["date(d/m/y)", "date", "date_dmy", "price_date"]);
+
+  if (
+    gameIndex < 0 ||
+    consoleIndex < 0 ||
+    looseIndex < 0 ||
+    completeIndex < 0 ||
+    newIndex < 0 ||
+    dateIndex < 0
+  ) {
+    throw new PriceCsvError(
+      `La capçalera no és vàlida. Format esperat: ${CSV_HEADER}`,
     );
   }
 
-  function targetFromRow(row: PhysicalRow): PriceTarget {
-    const platform = canonicalizePlatform(row.platform) ?? row.platform;
-    const region = row.region ?? row.productRegion ?? null;
+  const rows: ParsedPriceRow[] = [];
+  const errors: PriceCsvErrorDetail[] = [];
+  let totalRows = 0;
+
+  for (let index = 1; index < records.length; index++) {
+    const record = records[index]!;
+    if (record.every((cell) => cell.trim().length === 0)) continue;
+    totalRows++;
+    const line = index + 1;
+
+    const title = (record[gameIndex] ?? "").trim();
+    const consoleSlug = (record[consoleIndex] ?? "").trim();
+    if (!title || !consoleSlug) {
+      errors.push({ line, message: "Falten el títol o la consola" });
+      continue;
+    }
+
+    const loose = parsePriceCents(record[looseIndex] ?? "");
+    const complete = parsePriceCents(record[completeIndex] ?? "");
+    const fresh = parsePriceCents(record[newIndex] ?? "");
+    if (!loose.ok || !complete.ok || !fresh.ok) {
+      errors.push({ line, message: "Preu no vàlid (ha de ser un número o N/A)" });
+      continue;
+    }
+
+    const date = parsePriceDate(record[dateIndex] ?? "");
+    if (!date.ok) {
+      errors.push({ line, message: "Data no vàlida (format D/M/Y)" });
+      continue;
+    }
+
+    // Rows with all three price tiers missing carry no valuation data.
+    if (loose.cents === null && complete.cents === null && fresh.cents === null) {
+      continue;
+    }
+
+    rows.push({
+      title,
+      titleKey: normalizePriceTitle(title),
+      consoleSlug,
+      platform: mapConsoleToPlatform(consoleSlug),
+      looseCents: loose.cents,
+      completeCents: complete.cents,
+      newCents: fresh.cents,
+      priceDate: date.date,
+    });
+  }
+
+  return { rows, errors, totalRows };
+}
+
+/**
+ * Maps a library condition label to the matching CSV price tier.
+ * Missing/unknown conditions default to complete-in-box, falling back to loose, then new.
+ */
+export function estimatePriceValueCents(
+  entry: Pick<PriceEntryRow, "looseCents" | "completeCents" | "newCents">,
+  condition: string | null | undefined,
+): number | null {
+  const loose = positivePrice(entry.looseCents);
+  const complete = positivePrice(entry.completeCents);
+  const fresh = positivePrice(entry.newCents);
+  const conditionKey = condition ? normalizeText(condition) : "";
+
+  if (conditionKey === "nou" || conditionKey === "new" || conditionKey === "sealed") {
+    return fresh ?? complete ?? loose;
+  }
+  if (conditionKey === "acceptable") {
+    return loose ?? complete ?? fresh;
+  }
+  return complete ?? loose ?? fresh;
+}
+
+type PriceEntryIndex = Map<string, PriceEntryRow[]>;
+
+function buildPriceIndex(entries: PriceEntryRow[]): PriceEntryIndex {
+  const index: PriceEntryIndex = new Map();
+  for (const entry of entries) {
+    const platformKey = (canonicalizePlatform(entry.platform) ?? entry.platform).toLowerCase();
+    const bucket = index.get(platformKey);
+    if (bucket) bucket.push(entry);
+    else index.set(platformKey, [entry]);
+  }
+  return index;
+}
+
+function matchPriceEntry(
+  index: PriceEntryIndex,
+  title: string,
+  platform: string,
+): PriceEntryRow | null {
+  const platformKey = (canonicalizePlatform(platform) ?? platform).toLowerCase();
+  const candidates = index.get(platformKey);
+  if (!candidates || candidates.length === 0) return null;
+
+  const titleKey = normalizePriceTitle(title);
+  if (!titleKey) return null;
+
+  let best: { entry: PriceEntryRow; score: number } | null = null;
+  for (const entry of candidates) {
+    const candidateKey = entry.titleKey;
+    if (!candidateKey) continue;
+    if (candidateKey === titleKey) return entry;
+
+    const shorter = Math.min(candidateKey.length, titleKey.length);
+    const longer = Math.max(candidateKey.length, titleKey.length);
+    if (shorter < 4) continue;
+    const contained = candidateKey.includes(titleKey) || titleKey.includes(candidateKey);
+    if (!contained) continue;
+    const score = shorter / longer;
+    if (score < 0.6) continue;
+    if (!best || score > best.score) best = { entry, score };
+  }
+  return best?.entry ?? null;
+}
+
+function latestValue(values: Array<string | null | undefined>): string | null {
+  let latest: string | null = null;
+  for (const value of values) {
+    if (value && (latest === null || value > latest)) latest = value;
+  }
+  return latest;
+}
+
+export function createPricingService(options: PricingServiceOptions) {
+  const { db } = options;
+  const now = options.now ?? (() => new Date());
+
+  function getSummary(): PriceSummary {
+    const countRow = db
+      .select({ count: sql<number>`count(*)` })
+      .from(priceEntries)
+      .get();
+    const platforms = db
+      .selectDistinct({ platform: priceEntries.platform })
+      .from(priceEntries)
+      .orderBy(priceEntries.platform)
+      .all()
+      .map((row) => row.platform);
+    const latestDateRow = db
+      .select({ priceDate: priceEntries.priceDate })
+      .from(priceEntries)
+      .where(isNotNull(priceEntries.priceDate))
+      .orderBy(desc(priceEntries.priceDate))
+      .limit(1)
+      .get();
+    const lastImport: PriceImportRow | undefined = db
+      .select()
+      .from(priceImports)
+      .orderBy(desc(priceImports.createdAt))
+      .limit(1)
+      .get();
+
     return {
-      gameId: row.gameId,
-      title: row.gameName,
-      platform,
-      region,
-      regionKey: priceRegionKey(region),
-      upc: row.productCode ?? row.productGtin ?? null,
+      count: Number(countRow?.count ?? 0),
+      platforms,
+      latestPriceDate: latestDateRow?.priceDate ?? null,
+      lastImport: lastImport
+        ? {
+            filename: lastImport.filename,
+            totalRows: lastImport.totalRows,
+            importedRows: lastImport.importedRows,
+            skippedRows: lastImport.skippedRows,
+            createdAt: lastImport.createdAt,
+          }
+        : null,
     };
   }
 
-  /** All physical game targets across all users, deduplicated by game/platform/region. */
-  function getTargets(): PriceTarget[] {
-    const rows = loadPhysicalRows();
-    const targets = new Map<string, PriceTarget>();
-    for (const row of rows) {
-      const target = targetFromRow(row);
-      const key = priceQuoteKey(target.gameId, target.platform, target.regionKey);
-      const existing = targets.get(key);
-      if (!existing) {
-        targets.set(key, target);
-      } else if (!existing.upc && target.upc) {
-        targets.set(key, target);
-      }
+  function importCsv(csv: string, filename: string): PriceImportResult {
+    const parsed = parsePriceCsv(csv);
+    const skippedRows = Math.max(0, parsed.totalRows - parsed.rows.length);
+    if (parsed.rows.length === 0) {
+      return {
+        importedRows: 0,
+        skippedRows,
+        totalRows: parsed.totalRows,
+        errors: parsed.errors,
+        summary: getSummary(),
+      };
     }
-    return [...targets.values()];
+
+    const importedAt = now().toISOString();
+    db.transaction((tx) => {
+      for (const row of parsed.rows) {
+        tx.insert(priceEntries)
+          .values({
+            id: randomUUID(),
+            title: row.title,
+            titleKey: row.titleKey,
+            consoleSlug: row.consoleSlug,
+            platform: row.platform,
+            looseCents: row.looseCents,
+            completeCents: row.completeCents,
+            newCents: row.newCents,
+            priceDate: row.priceDate,
+            importedAt,
+          })
+          .onConflictDoUpdate({
+            target: [priceEntries.titleKey, priceEntries.platform],
+            set: {
+              title: row.title,
+              consoleSlug: row.consoleSlug,
+              looseCents: row.looseCents,
+              completeCents: row.completeCents,
+              newCents: row.newCents,
+              priceDate: row.priceDate,
+              importedAt,
+            },
+          })
+          .run();
+      }
+      tx.insert(priceImports)
+        .values({
+          id: randomUUID(),
+          filename,
+          totalRows: parsed.totalRows,
+          importedRows: parsed.rows.length,
+          skippedRows,
+          createdAt: importedAt,
+        })
+        .run();
+    });
+
+    return {
+      importedRows: parsed.rows.length,
+      skippedRows,
+      totalRows: parsed.totalRows,
+      errors: parsed.errors,
+      summary: getSummary(),
+    };
+  }
+
+  function clearPrices(): PriceSummary {
+    db.delete(priceEntries).run();
+    db.delete(priceImports).run();
+    return getSummary();
   }
 
   function getValuationForUser(userId: string): ValuationSummary {
-    const rows = loadPhysicalRows(userId);
-    const snapshot = readQuotesSnapshot(quotesFile);
+    const rows = db
+      .select({
+        gameName: games.name,
+        platform: libraryItems.platform,
+        condition: libraryItems.condition,
+      })
+      .from(libraryItems)
+      .innerJoin(games, eq(libraryItems.gameId, games.id))
+      .where(and(eq(libraryItems.userId, userId), eq(libraryItems.ownership, "physical")))
+      .all();
 
-    if (!snapshot?.configured) {
+    const entries = db.select().from(priceEntries).all();
+    if (entries.length === 0) {
       return {
         configured: false,
         source: null,
-        currency: "USD",
+        currency: USD_CURRENCY,
         totalCents: 0,
         totalPhysicalItems: rows.length,
         valuedItems: 0,
         unvaluedItems: rows.length,
-        pendingItems: 0,
         updatedAt: null,
       };
     }
 
-    const nowIso = now().toISOString();
+    const index = buildPriceIndex(entries);
     let totalCents = 0;
     let valuedItems = 0;
     let unvaluedItems = 0;
-    let pendingItems = 0;
-    let updatedAt: string | null = null;
 
     for (const row of rows) {
-      const target = targetFromRow(row);
-      const key = priceQuoteKey(target.gameId, target.platform, target.regionKey);
-      const quote = snapshot.quotes[key];
-
-      if (quote?.status === "matched") {
-        const estimate = estimateQuoteValueCents(quote, row.condition);
-        if (estimate !== null) {
-          totalCents += estimate;
-          valuedItems += 1;
-          if (updatedAt === null || quote.fetchedAt > updatedAt) updatedAt = quote.fetchedAt;
-        } else {
-          unvaluedItems += 1;
-        }
+      const entry = matchPriceEntry(index, row.gameName, row.platform);
+      const estimate = entry ? estimatePriceValueCents(entry, row.condition) : null;
+      if (estimate !== null) {
+        totalCents += estimate;
+        valuedItems += 1;
       } else {
         unvaluedItems += 1;
       }
-
-      if (!quote || quote.expiresAt <= nowIso) {
-        pendingItems += 1;
-      }
     }
+
+    const updatedAt =
+      latestValue(entries.map((entry) => entry.priceDate)) ??
+      latestValue(entries.map((entry) => entry.importedAt));
 
     return {
       configured: true,
-      source: snapshot.source,
-      currency: "USD",
+      source: "csv",
+      currency: USD_CURRENCY,
       totalCents,
       totalPhysicalItems: rows.length,
       valuedItems,
       unvaluedItems,
-      pendingItems,
       updatedAt,
     };
   }
 
-  return { getValuationForUser, getTargets };
+  return { getValuationForUser, getSummary, importCsv, clearPrices };
 }
 
 export type PricingService = ReturnType<typeof createPricingService>;

@@ -16,8 +16,17 @@ function readPublicSlug(): string | null {
   }
 }
 
+function readRegisterRoute(): { isRegister: boolean; inviteToken: string | null } {
+  if (typeof window === "undefined") return { isRegister: false, inviteToken: null };
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  if (path !== "/register") return { isRegister: false, inviteToken: null };
+  const token = new URLSearchParams(window.location.search).get("invite");
+  return { isRegister: true, inviteToken: token && token.trim() ? token.trim() : null };
+}
+
 export default function App() {
   const [publicSlug, setPublicSlug] = useState<string | null>(() => readPublicSlug());
+  const [registerRoute] = useState(() => readRegisterRoute());
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
 
@@ -68,7 +77,13 @@ export default function App() {
   }
 
   if (!user) {
-    return <AuthScreen onAuthenticated={(authenticatedUser) => setUser(authenticatedUser)} />;
+    return (
+      <AuthScreen
+        initialRegister={registerRoute.isRegister}
+        initialInviteToken={registerRoute.inviteToken}
+        onAuthenticated={(authenticatedUser) => setUser(authenticatedUser)}
+      />
+    );
   }
 
   return <Dashboard user={user} onLoggedOut={() => setUser(null)} />;

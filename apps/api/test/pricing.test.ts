@@ -1,27 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import {
   games,
   libraryItems,
   openDatabase,
-  products,
   seedCatalog,
   users,
   type LibraryItemRow,
 } from "@vgm/db";
 import {
-  emptyQuotesSnapshot,
-  priceQuoteKey,
-  writeQuotesSnapshot,
-  type QuotesSnapshot,
-} from "@vgm/price-store";
-import {
+  PriceCsvError,
   createPricingService,
-  estimateQuoteValueCents,
+  estimatePriceValueCents,
+  mapConsoleToPlatform,
+  normalizePriceTitle,
+  parsePriceCents,
+  parsePriceCsv,
+  parsePriceDate,
 } from "../src/pricing";
 
 const NOW = "2026-12-20T12:00:00.000Z";
@@ -49,19 +45,14 @@ function setup() {
     ownership?: "physical" | "digital";
     region?: string | null;
     condition?: string | null;
-    productCode?: string;
   }) => {
     const game = db.select().from(games).where(eq(games.name, input.gameName)).get();
     if (!game) throw new Error(`Game not found: ${input.gameName}`);
-    const product = input.productCode
-      ? db.select().from(products).where(eq(products.code, input.productCode)).get()
-      : undefined;
-    const id = randomUUID();
     const row: LibraryItemRow = {
-      id,
+      id: randomUUID(),
       userId,
       gameId: game.id,
-      productId: product?.id ?? null,
+      productId: null,
       platform: input.platform,
       ownership: input.ownership ?? "physical",
       status: "owned",
@@ -79,227 +70,224 @@ function setup() {
   return { db, sqlite, userId, addItem };
 }
 
-function quoteSnapshot(
-  quote: Partial<QuotesSnapshot["quotes"][string]> & { gameId: string; platform: string; regionKey: string },
-  overrides: Partial<QuotesSnapshot> = {},
-): QuotesSnapshot {
-  const base = emptyQuotesSnapshot(true, "pricecharting", NOW);
-  const { gameId, platform, regionKey, ...quoteOverrides } = quote;
-  const key = priceQuoteKey(gameId, platform, regionKey);
-  base.quotes[key] = {
-    status: "matched",
-    productId: "4654019",
-    productName: "Forspoken",
-    consoleName: "PAL Playstation 5",
-    loosePriceCents: 1200,
-    cibPriceCents: 2500,
-    newPriceCents: 5000,
-    currency: "USD",
-    fetchedAt: NOW,
-    expiresAt: "2026-12-27T12:00:00.000Z",
-    updatedAt: NOW,
-    ...quoteOverrides,
-    gameId,
-    platform,
-    regionKey,
-  };
-  return { ...base, ...overrides };
-}
+describe("CSV price parsing helpers", () => {
+  it("maps console slugs to canonical platforms and normalizes titles", () => {
+    expect(mapConsoleToPlatform("super-nintendo")).toBe("Super Nintendo Entertainment System");
+    expect(mapConsoleToPlatform("nes")).toBe("Nintendo Entertainment System");
+    expect(mapConsoleToPlatform("nintendo-64")).toBe("Nintendo 64");
+    expect(mapConsoleToPlatform("PlayStation 5")).toBe("PlayStation 5");
+    expect(mapConsoleToPlatform("playstation-5")).toBe("PlayStation 5");
+    expect(normalizePriceTitle("Fix-It Felix, Jr [Homebrew]")).toBe("fixitfelixjrhomebrew");
+    expect(normalizePriceTitle("Pokémon & Co.")).toBe("pokemonandco");
+  });
 
-describe("estimateQuoteValueCents", () => {
-  const base = {
-    status: "matched" as const,
-    loosePriceCents: 1000,
-    cibPriceCents: 2000,
-    newPriceCents: 3000,
-  };
+  it("parses prices, N/A values and D/M/Y dates", () => {
+    expect(parsePriceCents("12.34")).toEqual({ ok: true, cents: 1234 });
+    expect(parsePriceCents("1,234.56")).toEqual({ ok: true, cents: 123456 });
+    expect(parsePriceCents("$40.06")).toEqual({ ok: true, cents: 4006 });
+    expect(parsePriceCents("N/A")).toEqual({ ok: true, cents: null });
+    expect(parsePriceCents("")).toEqual({ ok: true, cents: null });
+    expect(parsePriceCents("abc")).toEqual({ ok: false });
+    expect(parsePriceCents("-5")).toEqual({ ok: false });
 
-  it("maps our condition labels to PriceCharting tiers with fallbacks", () => {
-    expect(estimateQuoteValueCents(base, "Nou")).toBe(3000);
-    expect(estimateQuoteValueCents(base, "Com nou")).toBe(2000);
-    expect(estimateQuoteValueCents(base, "Molt bo")).toBe(2000);
-    expect(estimateQuoteValueCents(base, "Bo")).toBe(2000);
-    expect(estimateQuoteValueCents(base, "Acceptable")).toBe(1000);
-    expect(estimateQuoteValueCents(base, null)).toBe(2000);
+    expect(parsePriceDate("14/04/2026")).toEqual({ ok: true, date: "2026-04-14" });
+    expect(parsePriceDate("2026-04-14")).toEqual({ ok: true, date: "2026-04-14" });
+    expect(parsePriceDate("N/A")).toEqual({ ok: true, date: null });
+    expect(parsePriceDate("31/02/2026")).toEqual({ ok: false });
+    expect(parsePriceDate("2026-13-01")).toEqual({ ok: false });
+  });
+
+  it("parses the full CSV format with quoted fields, N/A and per-row errors", () => {
+    const csv = [
+      "game,console,loose_val,complete_val,new_val,date(D/M/Y)",
+      "Forspoken,PlayStation 5,5.50,7.41,10.46,14/04/2026",
+      '"Fix-It Felix, Jr [Homebrew]",nes,40.06,N/A,25.00,14/04/2026',
+      "Super Mario Bros.,super-nintendo,N/A,120.50,N/A,14/04/2026",
+      "Broken,nes,abc,1,2,14/04/2026",
+      "BadDate,nes,1,2,3,32/01/2026",
+      "No Prices,nes,N/A,N/A,N/A,14/04/2026",
+      ",nes,1,2,3,14/04/2026",
+    ].join("\n");
+
+    const parsed = parsePriceCsv(csv);
+    expect(parsed.rows).toHaveLength(3);
+    expect(parsed.errors).toHaveLength(3);
+    expect(parsed.totalRows).toBe(7);
+
+    expect(parsed.rows[0]).toMatchObject({
+      title: "Forspoken",
+      consoleSlug: "PlayStation 5",
+      platform: "PlayStation 5",
+      looseCents: 550,
+      completeCents: 741,
+      newCents: 1046,
+      priceDate: "2026-04-14",
+    });
+    expect(parsed.rows[1]).toMatchObject({
+      title: "Fix-It Felix, Jr [Homebrew]",
+      titleKey: "fixitfelixjrhomebrew",
+      platform: "Nintendo Entertainment System",
+      looseCents: 4006,
+      completeCents: null,
+      newCents: 2500,
+    });
+    expect(parsed.rows[2]).toMatchObject({
+      title: "Super Mario Bros.",
+      titleKey: "supermariobros",
+      platform: "Super Nintendo Entertainment System",
+      looseCents: null,
+      completeCents: 12050,
+      newCents: null,
+    });
+  });
+
+  it("rejects empty files and invalid headers", () => {
+    expect(() => parsePriceCsv("")).toThrow(PriceCsvError);
+    expect(() => parsePriceCsv("name,platform\nFoo,PS5")).toThrow(PriceCsvError);
+  });
+});
+
+describe("estimatePriceValueCents", () => {
+  const tiers = { looseCents: 1000, completeCents: 2000, newCents: 3000 };
+
+  it("maps library condition labels to CSV tiers with fallbacks", () => {
+    expect(estimatePriceValueCents(tiers, "Nou")).toBe(3000);
+    expect(estimatePriceValueCents(tiers, "Com nou")).toBe(2000);
+    expect(estimatePriceValueCents(tiers, "Molt bo")).toBe(2000);
+    expect(estimatePriceValueCents(tiers, "Bo")).toBe(2000);
+    expect(estimatePriceValueCents(tiers, "Acceptable")).toBe(1000);
+    expect(estimatePriceValueCents(tiers, null)).toBe(2000);
     expect(
-      estimateQuoteValueCents(
-        { status: "matched", loosePriceCents: 900, cibPriceCents: null, newPriceCents: null },
+      estimatePriceValueCents(
+        { looseCents: 900, completeCents: null, newCents: null },
         "Molt bo",
       ),
     ).toBe(900);
     expect(
-      estimateQuoteValueCents(
-        { status: "not_found", loosePriceCents: null, cibPriceCents: null, newPriceCents: null },
-        "Molt bo",
+      estimatePriceValueCents(
+        { looseCents: null, completeCents: 1200, newCents: null },
+        "Nou",
       ),
+    ).toBe(1200);
+    expect(
+      estimatePriceValueCents({ looseCents: null, completeCents: null, newCents: null }, "Bo"),
     ).toBeNull();
   });
 });
 
-describe("read-only pricing service (shared scraper snapshot)", () => {
-  let dir: string;
-  let quotesFile: string;
+describe("CSV pricing service", () => {
   let context: ReturnType<typeof setup>;
 
   beforeEach(() => {
-    dir = mkdtempSync(path.join(os.tmpdir(), "vgm-pricing-"));
-    quotesFile = path.join(dir, "quotes.json");
     context = setup();
   });
 
   afterEach(() => {
     context.sqlite.close();
-    rmSync(dir, { recursive: true, force: true });
   });
 
-  it("reports disabled valuation when the shared snapshot is missing or not configured", () => {
-    const service = createPricingService({ db: context.db, quotesFile });
+  it("reports valuation as not configured until prices are imported", () => {
+    const service = createPricingService({ db: context.db, now: () => new Date(NOW) });
     expect(service.getValuationForUser(context.userId)).toMatchObject({
       configured: false,
+      source: null,
+      currency: "USD",
       totalCents: 0,
       totalPhysicalItems: 0,
-      pendingItems: 0,
+      valuedItems: 0,
+      unvaluedItems: 0,
+      updatedAt: null,
+    });
+    expect(service.getSummary()).toMatchObject({
+      count: 0,
+      platforms: [],
+      latestPriceDate: null,
+      lastImport: null,
+    });
+  });
+
+  it("imports CSV rows, upserts duplicates, and values only physical library items", () => {
+    const importedAt = "2026-12-20T12:00:00.000Z";
+    const service = createPricingService({ db: context.db, now: () => new Date(importedAt) });
+    const csv = [
+      "game,console,loose_val,complete_val,new_val,date(D/M/Y)",
+      "Forspoken,PlayStation 5,5.50,7.41,10.46,14/04/2026",
+      "Donkey Kong Country: Tropical Freeze,wii-u,50.00,120.50,N/A,14/04/2026",
+      "Bad Row,nes,oops,1,2,14/04/2026",
+    ].join("\n");
+
+    const result = service.importCsv(csv, "game_prices.csv");
+    expect(result).toMatchObject({
+      importedRows: 2,
+      skippedRows: 1,
+      totalRows: 3,
+    });
+    expect(result.errors).toHaveLength(1);
+    expect(result.summary).toMatchObject({
+      count: 2,
+      platforms: ["PlayStation 5", "Wii U"],
+      latestPriceDate: "2026-04-14",
+      lastImport: {
+        filename: "game_prices.csv",
+        totalRows: 3,
+        importedRows: 2,
+        skippedRows: 1,
+        createdAt: importedAt,
+      },
     });
 
-    const { row } = context.addItem({ gameName: "Forspoken", platform: "PlayStation 5" });
-    expect(row.region).toBeNull();
-    writeQuotesSnapshot(quotesFile, emptyQuotesSnapshot(false, null, NOW));
+    context.addItem({ gameName: "Forspoken", platform: "PlayStation 5", condition: "Molt bo" });
+    context.addItem({ gameName: "Forspoken", platform: "PlayStation 5", condition: "Acceptable" });
+    context.addItem({
+      gameName: "Forspoken",
+      platform: "PlayStation 5",
+      ownership: "digital",
+      condition: "Nou",
+    });
+    context.addItem({
+      gameName: "Donkey Kong Country: Tropical Freeze",
+      platform: "Wii U",
+      condition: "Nou",
+    });
+    context.addItem({ gameName: "Gran Turismo", platform: "PlayStation", condition: "Bo" });
+
+    expect(service.getValuationForUser(context.userId)).toEqual({
+      configured: true,
+      source: "csv",
+      currency: "USD",
+      totalCents: 741 + 550 + 12050,
+      totalPhysicalItems: 4,
+      valuedItems: 3,
+      unvaluedItems: 1,
+      updatedAt: "2026-04-14",
+    });
+
+    // Importing the same title/platform updates the row instead of duplicating it.
+    const updated = service.importCsv(
+      [
+        "game,console,loose_val,complete_val,new_val,date(D/M/Y)",
+        "Forspoken,PlayStation 5,5.50,8.00,10.46,15/04/2026",
+      ].join("\n"),
+      "update.csv",
+    );
+    expect(updated.summary.count).toBe(2);
+    expect(updated.summary.latestPriceDate).toBe("2026-04-15");
+    expect(service.getValuationForUser(context.userId)).toMatchObject({
+      totalCents: 800 + 550 + 12050,
+      updatedAt: "2026-04-15",
+    });
+
+    expect(service.clearPrices()).toMatchObject({
+      count: 0,
+      platforms: [],
+      latestPriceDate: null,
+      lastImport: null,
+    });
     expect(service.getValuationForUser(context.userId)).toMatchObject({
       configured: false,
-      totalPhysicalItems: 1,
-      valuedItems: 0,
-      unvaluedItems: 1,
-      pendingItems: 0,
-    });
-  });
-
-  it("computes valuations from shared quotes, counting duplicates and expired/missing items as pending", () => {
-    const first = context.addItem({
-      gameName: "Forspoken",
-      platform: "PlayStation 5",
-      region: "PAL ES",
-      condition: "Molt bo",
-    });
-    const second = context.addItem({
-      gameName: "Forspoken",
-      platform: "PlayStation 5",
-      region: "PAL ES",
-      condition: "Nou",
-    });
-    context.addItem({
-      gameName: "Forspoken",
-      platform: "PlayStation 5",
-      ownership: "digital",
-      condition: "Nou",
-    });
-    writeQuotesSnapshot(
-      quotesFile,
-      quoteSnapshot({
-        gameId: first.game.id,
-        platform: "PlayStation 5",
-        regionKey: "PAL",
-      }),
-    );
-
-    const service = createPricingService({
-      db: context.db,
-      quotesFile,
-      now: () => new Date(NOW),
-    });
-    expect(service.getValuationForUser(context.userId)).toMatchObject({
-      configured: true,
-      source: "pricecharting",
-      currency: "USD",
-      totalCents: 2500 + 5000,
-      totalPhysicalItems: 2,
-      valuedItems: 2,
-      unvaluedItems: 0,
-      pendingItems: 0,
-      updatedAt: NOW,
-    });
-    expect(second.game.id).toBe(first.game.id);
-
-    // Expired quote stays valued but asks for refresh; not-found quote is unvalued.
-    writeQuotesSnapshot(
-      quotesFile,
-      quoteSnapshot(
-        {
-          gameId: first.game.id,
-          platform: "PlayStation 5",
-          regionKey: "PAL",
-          expiresAt: "2026-12-19T12:00:00.000Z",
-        },
-        { updatedAt: "2026-12-19T12:00:00.000Z" },
-      ),
-    );
-    expect(service.getValuationForUser(context.userId)).toMatchObject({
-      totalCents: 7500,
-      valuedItems: 2,
-      pendingItems: 2,
-    });
-
-    writeQuotesSnapshot(
-      quotesFile,
-      quoteSnapshot({
-        gameId: first.game.id,
-        platform: "PlayStation 5",
-        regionKey: "PAL",
-        status: "not_found",
-        loosePriceCents: null,
-        cibPriceCents: null,
-        newPriceCents: null,
-      }),
-    );
-    expect(service.getValuationForUser(context.userId)).toMatchObject({
       totalCents: 0,
       valuedItems: 0,
-      unvaluedItems: 2,
-      pendingItems: 0,
-    });
-  });
-
-  it("lists deduplicated physical price targets (with UPC when available) for the scraper", () => {
-    context.addItem({
-      gameName: "Forspoken",
-      platform: "PlayStation 5",
-      region: "PAL ES",
-      condition: "Molt bo",
-    });
-    context.addItem({
-      gameName: "Forspoken",
-      platform: "PlayStation 5",
-      region: "PAL ES",
-      condition: "Bo",
-      productCode: "5021290092723",
-    });
-    context.addItem({
-      gameName: "Forspoken",
-      platform: "PlayStation 5",
-      ownership: "digital",
-    });
-    context.addItem({
-      gameName: "Gran Turismo",
-      platform: "PlayStation",
-      region: "US",
-    });
-
-    const service = createPricingService({ db: context.db, quotesFile });
-    const targets = service.getTargets();
-    expect(targets).toHaveLength(2);
-
-    const forspoke = targets.find((target) => target.title === "Forspoken");
-    expect(forspoke).toMatchObject({
-      platform: "PlayStation 5",
-      region: "PAL ES",
-      regionKey: "PAL",
-      upc: "5021290092723",
-    });
-    const granTurismo = targets.find((target) => target.title === "Gran Turismo");
-    expect(granTurismo).toMatchObject({
-      platform: "PlayStation",
-      region: "US",
-      regionKey: "US",
-      upc: null,
+      unvaluedItems: 4,
     });
   });
 });

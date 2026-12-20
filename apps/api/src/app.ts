@@ -7,10 +7,12 @@ import Fastify, {
 } from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import type { PlatformCatalog } from "@vgm/launchbox";
 import {
+  appSettings,
   games,
+  invitations,
   libraryItems,
   products,
   sessions,
@@ -18,6 +20,7 @@ import {
   wishlistItems,
   type Db,
   type GameRow,
+  type InvitationRow,
   type LibraryItemRow,
   type ProductRow,
   type TitleCodeRow,
@@ -48,7 +51,7 @@ import {
   setSessionCookie,
   verifyPassword,
 } from "./auth";
-import { createPricingService } from "./pricing";
+import { PriceCsvError, createPricingService } from "./pricing";
 import {
   createCatalogService,
   type LookupOutcome,
@@ -72,9 +75,11 @@ const RESERVED_SLUGS = new Set([
 ]);
 const OWNERSHIPS = ["physical", "digital"] as const;
 const ITEM_STATUSES = ["owned", "playing", "completed", "wishlist"] as const;
+const REGISTRATION_MODES = ["open", "invite", "closed"] as const;
 
 type Ownership = (typeof OWNERSHIPS)[number];
 type ItemStatus = (typeof ITEM_STATUSES)[number];
+type RegistrationMode = (typeof REGISTRATION_MODES)[number];
 
 export interface BuildAppOptions {
   db: Db;
@@ -83,10 +88,8 @@ export interface BuildAppOptions {
   metadataProviders?: GameMetadataProvider[];
   /** LaunchBox distinct-title totals per canonical platform. */
   platformCatalog?: PlatformCatalog;
-  /** Shared quotes snapshot written by the scraper container (read-only here). */
-  priceQuotesFile?: string;
-  /** Bearer token protecting GET /internal/price-targets. */
-  priceInternalToken?: string;
+  /** Emails automatically promoted to the admin role. */
+  adminEmails?: string[];
   titleCodeProvider?: TitleCodeProvider;
   logger?: FastifyServerOptions["logger"];
   negativeCacheTtlMs?: number;
@@ -365,6 +368,12 @@ export function buildApp(options: BuildAppOptions) {
   const cookieSecure = options.cookieSecure ?? false;
   const app = Fastify({ logger: options.logger ?? false });
   const allowedOrigins = options.corsOrigins ?? [];
+  const adminEmails = new Set(
+    (options.adminEmails ?? []).map((email) => email.trim().toLowerCase()).filter(Boolean),
+  );
+  for (const email of adminEmails) {
+    db.update(users).set({ role: "admin" }).where(eq(users.email, email)).run();
+  }
   const catalog = createCatalogService({
     db,
     providers: options.providers,
@@ -382,11 +391,41 @@ export function buildApp(options: BuildAppOptions) {
     }
   }
 
-  const pricing = createPricingService({
-    db,
-    quotesFile: options.priceQuotesFile ?? "data/prices/quotes.json",
-  });
-  const priceInternalToken = options.priceInternalToken?.trim() ?? "";
+  const pricing = createPricingService({ db });
+
+  function getRegistrationMode(): RegistrationMode {
+    const row = db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, "registration_mode"))
+      .get();
+    const value = row?.value;
+    return value === "invite" || value === "closed" ? value : "open";
+  }
+
+  function setRegistrationMode(mode: RegistrationMode): void {
+    const updatedAt = new Date().toISOString();
+    db.insert(appSettings)
+      .values({ key: "registration_mode", value: mode, updatedAt })
+      .onConflictDoUpdate({
+        target: appSettings.key,
+        set: { value: mode, updatedAt },
+      })
+      .run();
+  }
+
+  function invitationDto(row: { invitation: InvitationRow; usedByEmail: string | null }) {
+    const { invitation } = row;
+    return {
+      id: invitation.id,
+      token: invitation.token,
+      note: invitation.note,
+      createdAt: invitation.createdAt,
+      usedAt: invitation.usedAt,
+      usedByEmail: row.usedByEmail,
+      status: invitation.usedAt ? ("used" as const) : ("active" as const),
+    };
+  }
 
   function findPublicLibraryOwner(slug: string) {
     return (
@@ -432,6 +471,22 @@ export function buildApp(options: BuildAppOptions) {
     const user = getUserFromRequest(db, request);
     if (!user) {
       return reply.code(401).send({ error: "UNAUTHORIZED", message: "Cal iniciar sessió" });
+    }
+    request.user = user;
+  }
+
+  async function requireAdmin(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<FastifyReply | void> {
+    const user = getUserFromRequest(db, request);
+    if (!user) {
+      return reply.code(401).send({ error: "UNAUTHORIZED", message: "Cal iniciar sessió" });
+    }
+    if (user.role !== "admin") {
+      return reply
+        .code(403)
+        .send({ error: "FORBIDDEN", message: "Cal ser administrador per a aquesta acció" });
     }
     request.user = user;
   }
@@ -541,22 +596,13 @@ export function buildApp(options: BuildAppOptions) {
 
   app.get("/health", async () => ({ ok: true }));
 
-  // Internal endpoint consumed by the scraper container to know which physical
-  // games need quotes. Protected by a shared bearer token.
-  app.get("/internal/price-targets", async (request, reply) => {
-    if (!priceInternalToken) {
-      return reply.code(404).send({ error: "NOT_FOUND", message: "Endpoint no disponible" });
-    }
-    const authorization = request.headers.authorization;
-    if (authorization !== `Bearer ${priceInternalToken}`) {
-      return reply.code(401).send({ error: "UNAUTHORIZED", message: "Token intern no vàlid" });
-    }
-    return { targets: pricing.getTargets() };
-  });
-
   // ---------------------------------------------------------------------------
   // Auth
   // ---------------------------------------------------------------------------
+
+  app.get("/auth/registration", async () => {
+    return { mode: getRegistrationMode() };
+  });
 
   app.post<{ Body: Record<string, unknown> }>("/auth/register", async (request, reply) => {
     const body = request.body ?? {};
@@ -573,21 +619,64 @@ export function buildApp(options: BuildAppOptions) {
         .send({ error: "WEAK_PASSWORD", message: "La contrasenya ha de tenir entre 8 i 200 caràcters" });
     }
 
+    const registrationMode = getRegistrationMode();
+    if (registrationMode === "closed") {
+      return reply
+        .code(403)
+        .send({ error: "REGISTRATION_CLOSED", message: "El registre de nous comptes està tancat" });
+    }
+
+    let invitation: InvitationRow | null = null;
+    if (registrationMode === "invite") {
+      const inviteToken = asText(body.invite, 200);
+      if (!inviteToken) {
+        return reply.code(403).send({
+          error: "INVITATION_REQUIRED",
+          message: "El registre és només per invitació: cal un enllaç d'invitació",
+        });
+      }
+      invitation =
+        db.select().from(invitations).where(eq(invitations.token, inviteToken)).get() ?? null;
+      if (!invitation || invitation.usedAt) {
+        return reply.code(400).send({
+          error: "INVALID_INVITATION",
+          message: "Aquest enllaç d'invitació no és vàlid o ja s'ha utilitzat",
+        });
+      }
+    }
+
     const existing = db.select().from(users).where(eq(users.email, email)).get();
     if (existing) {
       return reply.code(409).send({ error: "EMAIL_TAKEN", message: "Aquest correu ja està registrat" });
     }
 
+    const nowIso = new Date().toISOString();
     const user: UserRow = {
       id: randomUUID(),
       email,
       name: rawName ?? email.split("@")[0] ?? "Jugador",
       passwordHash: hashPassword(password),
+      role: adminEmails.has(email) ? "admin" : "user",
       shareSlug: null,
       libraryPublic: false,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
     db.insert(users).values(user).run();
+
+    if (invitation) {
+      const consumed = db
+        .update(invitations)
+        .set({ usedAt: nowIso, usedBy: user.id })
+        .where(and(eq(invitations.id, invitation.id), isNull(invitations.usedAt)))
+        .run();
+      if (consumed.changes !== 1) {
+        db.delete(users).where(eq(users.id, user.id)).run();
+        return reply.code(409).send({
+          error: "INVITATION_USED",
+          message: "Aquest enllaç d'invitació ja s'ha utilitzat",
+        });
+      }
+    }
 
     const { token } = createSession(db, user.id);
     setSessionCookie(reply, token, cookieSecure);
@@ -620,6 +709,133 @@ export function buildApp(options: BuildAppOptions) {
 
   app.get("/auth/me", { preHandler: requireUser }, async (request) => {
     return { user: publicUser(request.user!) };
+  });
+
+  // ---------------------------------------------------------------------------
+  // Admin: registration control, invitations and CSV pricing
+  // ---------------------------------------------------------------------------
+
+  function listInvitationDtos() {
+    const rows = db.select().from(invitations).orderBy(desc(invitations.createdAt)).all();
+    const usedByIds = [
+      ...new Set(
+        rows
+          .map((row) => row.usedBy)
+          .filter((value): value is string => typeof value === "string" && value.length > 0),
+      ),
+    ];
+    const emailById = new Map<string, string>();
+    for (const id of usedByIds) {
+      const user = db.select({ email: users.email }).from(users).where(eq(users.id, id)).get();
+      if (user) emailById.set(id, user.email);
+    }
+    return rows.map((invitation) =>
+      invitationDto({
+        invitation,
+        usedByEmail: invitation.usedBy ? (emailById.get(invitation.usedBy) ?? null) : null,
+      }),
+    );
+  }
+
+  app.get("/admin/registration", { preHandler: requireAdmin }, async () => {
+    return { mode: getRegistrationMode() };
+  });
+
+  app.put<{ Body: Record<string, unknown> }>(
+    "/admin/registration",
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      const mode = request.body?.mode;
+      if (
+        typeof mode !== "string" ||
+        !(REGISTRATION_MODES as readonly string[]).includes(mode)
+      ) {
+        return reply.code(400).send({
+          error: "INVALID_REGISTRATION_MODE",
+          message: "El mode de registre ha de ser open, invite o closed",
+        });
+      }
+      setRegistrationMode(mode as RegistrationMode);
+      return { mode };
+    },
+  );
+
+  app.get("/admin/invitations", { preHandler: requireAdmin }, async () => {
+    return { mode: getRegistrationMode(), invitations: listInvitationDtos() };
+  });
+
+  app.post<{ Body: Record<string, unknown> }>(
+    "/admin/invitations",
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      const body = request.body ?? {};
+      const nowIso = new Date().toISOString();
+      const invitation: InvitationRow = {
+        id: randomUUID(),
+        token: randomBytes(24).toString("base64url"),
+        note: asText(body.note, 120),
+        createdBy: request.user!.id,
+        usedBy: null,
+        createdAt: nowIso,
+        usedAt: null,
+      };
+      db.insert(invitations).values(invitation).run();
+      return reply
+        .code(201)
+        .send({ invitation: invitationDto({ invitation, usedByEmail: null }) });
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/admin/invitations/:id",
+    { preHandler: requireAdmin },
+    async (request, reply) => {
+      const invitation = db
+        .select()
+        .from(invitations)
+        .where(eq(invitations.id, request.params.id))
+        .get();
+      if (!invitation) {
+        return reply
+          .code(404)
+          .send({ error: "INVITATION_NOT_FOUND", message: "La invitació no existeix" });
+      }
+      db.delete(invitations).where(eq(invitations.id, invitation.id)).run();
+      return { ok: true };
+    },
+  );
+
+  app.get("/admin/prices", { preHandler: requireAdmin }, async () => {
+    return { summary: pricing.getSummary() };
+  });
+
+  app.post<{ Body: Record<string, unknown> }>(
+    "/admin/prices",
+    { preHandler: requireAdmin, bodyLimit: 25 * 1024 * 1024 },
+    async (request, reply) => {
+      const body = request.body ?? {};
+      const csv = typeof body.csv === "string" ? body.csv : null;
+      if (!csv || !csv.trim()) {
+        return reply
+          .code(400)
+          .send({ error: "INVALID_PRICE_CSV", message: "El fitxer CSV és buit" });
+      }
+      const filename = asText(body.filename, 200) ?? "preus.csv";
+      try {
+        return pricing.importCsv(csv, filename);
+      } catch (error) {
+        if (error instanceof PriceCsvError) {
+          return reply
+            .code(400)
+            .send({ error: "INVALID_PRICE_CSV", message: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.delete("/admin/prices", { preHandler: requireAdmin }, async () => {
+    return { summary: pricing.clearPrices() };
   });
 
   // ---------------------------------------------------------------------------

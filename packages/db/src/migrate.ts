@@ -11,6 +11,7 @@ export function migrate(sqlite: Database.Database): void {
       email TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
       password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user',
       share_slug TEXT,
       library_public INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
@@ -136,6 +137,48 @@ export function migrate(sqlite: Database.Database): void {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS uq_external_account
       ON external_accounts(user_id, provider, external_id);
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS invitations (
+      id TEXT PRIMARY KEY,
+      token TEXT NOT NULL UNIQUE,
+      note TEXT,
+      created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      used_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      used_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_invitations_created_by ON invitations(created_by);
+
+    CREATE TABLE IF NOT EXISTS price_entries (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      title_key TEXT NOT NULL,
+      console_slug TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      loose_cents INTEGER,
+      complete_cents INTEGER,
+      new_cents INTEGER,
+      price_date TEXT,
+      imported_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_price_entry_title_platform
+      ON price_entries(title_key, platform);
+    CREATE INDEX IF NOT EXISTS idx_price_entries_platform ON price_entries(platform);
+
+    CREATE TABLE IF NOT EXISTS price_imports (
+      id TEXT PRIMARY KEY,
+      filename TEXT NOT NULL,
+      total_rows INTEGER NOT NULL,
+      imported_rows INTEGER NOT NULL,
+      skipped_rows INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Forward-compatible migration for databases created by earlier versions.
@@ -146,6 +189,7 @@ export function migrate(sqlite: Database.Database): void {
   ensureColumn(sqlite, "games", "esrb", "TEXT");
   ensureColumn(sqlite, "users", "share_slug", "TEXT");
   ensureColumn(sqlite, "users", "library_public", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(sqlite, "users", "role", "TEXT NOT NULL DEFAULT 'user'");
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_share_slug ON users(share_slug)");
 
   const addedLibraryRegion = ensureColumn(sqlite, "library_items", "region", "TEXT");

@@ -14,11 +14,9 @@ WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/api/package.json apps/api/package.json
-COPY apps/scraper/package.json apps/scraper/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/db/package.json packages/db/package.json
 COPY packages/launchbox/package.json packages/launchbox/package.json
-COPY packages/price-store/package.json packages/price-store/package.json
 COPY packages/providers/package.json packages/providers/package.json
 
 RUN pnpm install --frozen-lockfile --filter "@vgm/web..."

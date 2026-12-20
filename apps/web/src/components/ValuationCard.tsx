@@ -7,9 +7,6 @@ interface Props {
   refreshKey: string;
 }
 
-const MAX_POLLS = 120;
-const POLL_MS = 3_000;
-
 function formatMoney(cents: number, currency: string): string {
   try {
     return new Intl.NumberFormat("ca-ES", {
@@ -34,8 +31,6 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
 
   useEffect(() => {
     let cancelled = false;
-    let timer: number | undefined;
-    let polls = 0;
 
     async function load() {
       try {
@@ -46,10 +41,6 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
         if (cancelled) return;
         setValuation(result);
         setError(null);
-        if (result.configured && result.pendingItems > 0 && polls < MAX_POLLS) {
-          polls += 1;
-          timer = window.setTimeout(() => void load(), POLL_MS);
-        }
       } catch (err) {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : "No s'ha pogut carregar la valoració");
@@ -59,7 +50,6 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
     void load();
     return () => {
       cancelled = true;
-      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [mode, slug, refreshKey]);
 
@@ -85,7 +75,7 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
       >
         <div>
           <p className="eyebrow">Valoració aproximada</p>
-          <p className="valuation-note">Consultant les cotitzacions…</p>
+          <p className="valuation-note">Consultant els preus…</p>
         </div>
         <div className="spinner" aria-hidden="true" />
       </section>
@@ -99,19 +89,17 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
         <div>
           <p className="eyebrow">Valoració aproximada</p>
           <p className="valuation-note">
-            El servei de cotitzacions no està connectat. Cal el contenidor
-            <span className="mono">scraper</span> o configurar
-            <span className="mono">PRICECHARTING_TOKEN</span>.
+            Encara no s'ha carregat cap fitxer de preus. Un administrador pot pujar un CSV
+            de preus des del panell d'administració.
           </p>
         </div>
       </section>
     );
   }
 
-  const pendingText = valuation.pendingItems > 0 ? ` · Calculant ${valuation.pendingItems}…` : "";
   const unvaluedText =
-    valuation.unvaluedItems > 0 && valuation.pendingItems === 0
-      ? ` · ${valuation.unvaluedItems} sense cotització`
+    valuation.unvaluedItems > 0
+      ? ` · ${valuation.unvaluedItems} sense preu al CSV`
       : "";
 
   return (
@@ -123,16 +111,15 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
         </p>
         <p className="valuation-meta">
           {valuation.valuedItems} de {valuation.totalPhysicalItems} jocs físics valorats
-          {pendingText}
           {unvaluedText}
         </p>
       </div>
       <div className="valuation-side">
-        <span className="badge subtle">PriceCharting · {valuation.currency}</span>
+        <span className="badge subtle">Preus CSV · {valuation.currency}</span>
         <p className="valuation-note">
           {valuation.updatedAt
-            ? `Actualitzat: ${formatDate(valuation.updatedAt)} · refresc setmanal`
-            : "Refresc setmanal"}
+            ? `Preus del ${formatDate(valuation.updatedAt)}`
+            : "Sense data de preus"}
         </p>
       </div>
     </section>

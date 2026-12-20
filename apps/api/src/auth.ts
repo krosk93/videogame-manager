@@ -37,6 +37,7 @@ export interface PublicUser {
   id: string;
   email: string;
   name: string;
+  role: "user" | "admin";
   libraryPublic: boolean;
   shareSlug: string | null;
   createdAt: string;
@@ -47,6 +48,7 @@ export function publicUser(user: UserRow): PublicUser {
     id: user.id,
     email: user.email,
     name: user.name,
+    role: user.role === "admin" ? "admin" : "user",
     libraryPublic: user.libraryPublic,
     shareSlug: user.shareSlug,
     createdAt: user.createdAt,

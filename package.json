@@ -10,8 +10,7 @@
     "launchbox:sync": "pnpm --filter @vgm/launchbox run sync",
     "build": "pnpm -r --if-present run build",
     "typecheck": "pnpm -r --if-present run typecheck",
-    "test": "pnpm -r --if-present run test",
-    "dev:scraper": "pnpm --filter @vgm/scraper run dev"
+    "test": "pnpm -r --if-present run test"
   },
   "devDependencies": {
     "typescript": "5.9.3"

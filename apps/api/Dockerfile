@@ -19,11 +19,9 @@ RUN apt-get update \
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/api/package.json apps/api/package.json
-COPY apps/scraper/package.json apps/scraper/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/db/package.json packages/db/package.json
 COPY packages/launchbox/package.json packages/launchbox/package.json
-COPY packages/price-store/package.json packages/price-store/package.json
 COPY packages/providers/package.json packages/providers/package.json
 
 RUN pnpm install --frozen-lockfile --filter "@vgm/api..."
@@ -49,7 +47,7 @@ WORKDIR /app
 
 COPY --from=build --chown=node:node /app /app
 
-RUN mkdir -p /data/launchbox /data/prices && chown -R node:node /data \
+RUN mkdir -p /data/launchbox && chown -R node:node /data \
     && chmod +x /app/apps/api/docker-entrypoint.sh
 
 USER node

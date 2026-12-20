@@ -34,13 +34,6 @@ const launchboxDbPath = rawLaunchboxPath
     : path.resolve(projectRoot, rawLaunchboxPath)
   : path.join(projectRoot, "data", "launchbox", "launchbox.db");
 
-const rawQuotesFile = process.env.PRICE_QUOTES_FILE;
-const priceQuotesFile = rawQuotesFile
-  ? path.isAbsolute(rawQuotesFile)
-    ? rawQuotesFile
-    : path.resolve(projectRoot, rawQuotesFile)
-  : path.join(projectRoot, "data", "prices", "quotes.json");
-
 const rawCoverRegion = process.env.LAUNCHBOX_COVER_REGION;
 const launchboxCoverRegion: "es" | "eu" | "us" | "jp" =
   rawCoverRegion === "eu" || rawCoverRegion === "us" || rawCoverRegion === "jp"
@@ -74,10 +67,11 @@ export const config = {
   // Title Screen API for publisher/disc serial codes (SLES-53044…). Free, no key.
   titleScreenEnabled: bool(process.env.TITLESCREEN_ENABLED, true),
 
-  // Approximate valuations: API only reads the shared snapshot written by the
-  // scraper container (mounted read-only) and exposes internal target list.
-  priceQuotesFile,
-  priceInternalToken: env("PRICE_INTERNAL_TOKEN") ?? "local-price-scraper",
+  // Comma-separated emails automatically promoted to the admin role.
+  adminEmails: (process.env.ADMIN_EMAILS ?? process.env.ADMIN_EMAIL ?? "")
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean),
 
   // Offline LaunchBox catalog (priority metadata source when the DB exists).
   launchboxDbPath,
