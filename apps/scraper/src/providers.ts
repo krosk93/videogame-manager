@@ -3,6 +3,7 @@ import {
   type GamePriceProvider,
 } from "@vgm/providers";
 import { config } from "./config";
+import { createFlareSolverrPriceProvider } from "./flaresolverrScraper";
 import {
   createPriceChartingScraperProvider,
   findChromeExecutable,
@@ -24,6 +25,14 @@ export function buildPriceProvider(): GamePriceProvider | undefined {
   }
 
   if (source === "scraper" || source === "auto") {
+    // Preferred in Docker: delegate Cloudflare to a FlareSolverr sidecar.
+    if (config.flareSolverrUrl) {
+      return createFlareSolverrPriceProvider({
+        solverUrl: config.flareSolverrUrl,
+        session: config.flareSolverrSession,
+        timeoutMs: Math.max(config.scraperTimeoutMs, 15_000),
+      });
+    }
     const chromePath = findChromeExecutable(config.scraperChromePath);
     if (!chromePath) return undefined;
     return createPriceChartingScraperProvider({

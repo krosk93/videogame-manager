@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@vgm/price-store": "workspace:*",
-    "@vgm/providers": "workspace:*"
+    "@vgm/providers": "workspace:*",
+    "cheerio": "^1.2.0"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

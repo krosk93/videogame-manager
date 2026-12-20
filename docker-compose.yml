@@ -76,8 +76,11 @@ services:
       API_BASE_URL: http://api:3001
       PRICE_INTERNAL_TOKEN: ${PRICE_INTERNAL_TOKEN:-local-price-scraper}
       PRICE_QUOTES_FILE: /data/prices/quotes.json
+      # FlareSolverr sidecar solves Cloudflare's challenge (Selenium + undetected-chromedriver).
+      FLARESOLVERR_URL: http://flaresolverr:8191/v1
+      FLARESOLVERR_SESSION: ${FLARESOLVERR_SESSION:-vgm-scraper}
       # auto = official PriceCharting API if PRICECHARTING_TOKEN is set, otherwise
-      # the free Chrome/Chromium scraper. Values: auto | scraper | api | off.
+      # the free scraper. Values: auto | scraper | api | off.
       PRICE_SOURCE: ${PRICE_SOURCE:-auto}
       PRICECHARTING_TOKEN: ${PRICECHARTING_TOKEN:-}
       PRICE_SCRAPER_CHROME_PATH: ${PRICE_SCRAPER_CHROME_PATH:-}
@@ -92,8 +95,25 @@ services:
     depends_on:
       api:
         condition: service_healthy
+      flaresolverr:
+        condition: service_started
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    restart: unless-stopped
+    init: true
+    environment:
+      LOG_LEVEL: ${FLARESOLVERR_LOG_LEVEL:-info}
+      TZ: ${TZ:-Europe/Madrid}
+    expose:
+      - "8191"
     logging:
       driver: json-file
       options:

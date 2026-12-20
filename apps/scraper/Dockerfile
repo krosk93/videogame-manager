@@ -27,16 +27,12 @@ COPY . .
 RUN rm -rf apps/api/src apps/web packages/db/src packages/launchbox/src
 
 # ---------------------------------------------------------------------------
-# Runtime stage: Chromium + Xvfb for the free PriceCharting scraper
+# Runtime stage: lightweight Node scraper (FlareSolverr sidecar solves Cloudflare)
 # ---------------------------------------------------------------------------
 FROM node:22-bookworm-slim AS runtime
 
 ENV NODE_ENV=production \
     PRICE_QUOTES_FILE=/data/prices/quotes.json
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends chromium xvfb xauth fonts-liberation ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 

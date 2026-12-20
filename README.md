@@ -231,22 +231,35 @@ Investigació de fonts (desembre 2026):
   ho resol amb **Selenium + Chrome real** (finestra no-headless) scrapejant les taules de
   `/console/...`. Altres vies (eBay Marketplace Insights, APIs agregadores) són de
   pagament o no cobreixen jocs físics.
-- S'ha implementat un scraper equivalent **sense dependències externes**: Node llança un
-  Chrome/Chromium real posicionat fora de pantalla (amb `xvfb-run` en Linux sense
-  display), es connecta pel **Chrome DevTools Protocol** amb el `WebSocket` natiu de
-  Node 22 i llegeix directament la taula de resultats de
-  `/search-products?q=<títol>+<plataforma>&type=prices`, que ja inclou títol, consola i
-  preus loose/CIB/new. Reutilitza el navegador durant la tanda, tanca'l al cap de 2 min
-  d'inactivitat i espera 2,5 s entre cerques.
+- S'ha implementat un scraper doble:
+  - **FlareSolverr** (contenidor sidecar al `docker-compose.yml`, imatge extern
+    `ghcr.io/flaresolverr/flaresolverr:latest`): és la tècnica que funciona dins Docker
+    en aquesta màquina. FlareSolverr fa servir **Selenium + undetected-chromedriver** amb
+    una sessió de navegador persistent; el client Node crea una sessió, reutilitza les
+    cookies de `cf_clearance` i demana cada pàgina amb `request.get`. El repte Cloudflare
+    es resol en ~11 s la primera vegada i després les consultes són ràpides.
+  - **Fallback local sense Docker**: Node llança Chrome/Chromium real fora de pantalla
+    (amb `xvfb-run` si cal), es connecta pel **Chrome DevTools Protocol** i llegeix la
+    mateixa taula de resultats. Serveix per desenvolupament al macOS amfitrió quan no hi
+    ha FlareSolverr.
+- El scraper llegeix `/search-products?q=<títol>+<plataforma>&type=prices`, que ja inclou
+  títol, consola i preus loose/CIB/new; el client Node parseja l'HTML retornat per
+  FlareSolverr amb `cheerio` i puntua els candidats per títol + plataforma + regió
+  (`PAL`/`JP`/`US`).
 
 Arquitectura separada (contenidor `scraper` + volum compartit):
 
 - **Contenidor `scraper`** (`apps/scraper`, imatge GHCR
-  `videogame-manager-scraper`): inclou Chromium + Xvfb + xauth. Cada 30 s (configurable)
+  `videogame-manager-scraper`): Node lleuger (sense Chromium). Cada 30 s (configurable)
   demana a l'API la llista de jocs físics objectiu, comprova quines cotitzacions falten o
   tenen més de **7 dies** i actualitza només aquestes. Escriu el snapshot de forma atòmica
   (fitxer temporal + `rename`) després de cada joc. Els errors del proveïdor fan backoff
-  (60 min per defecte) i no sobreescriuen la cotització anterior.
+  (60 min per defecte) i no sobreescriuen la cotització anterior. Amb `FLARESOLVERR_URL`
+  configurat delega la resolució de Cloudflare al sidecar `flaresolverr`; sense aquesta
+  variable (local) fa servir Chrome CDP.
+- **Contenidor `flaresolverr`**: servei extern sense port publicat (`expose: 8191`),
+  només accessible des de la xarxa de Compose. El `scraper` hi envia `sessions.create`,
+  `request.get` i `sessions.destroy`.
 - **Volum compartit `price-data`**: muntat a `/data/prices` com a **`:ro` a l'API** i
   **lectura/escriptura al `scraper`**. El fitxer és `/data/prices/quotes.json`
   (`{ version, updatedAt, configured, source, quotes }`). L'API només el llegeix; el
@@ -273,18 +286,17 @@ Com es calcula la valoració:
 - **Cache i refresc setmanal**: cada cotització (i els `not_found`) porta `fetchedAt` i
   `expiresAt` a 7 dies dins `quotes.json`; el scraper només refresca les caducades.
 - **Proveïdor** (`PRICE_SOURCE=auto` per defecte dins del scraper): si hi ha
-  `PRICECHARTING_TOKEN` usa l'API oficial; si no, el scraper gratuït amb
-  Chrome/Chromium. Valors: `auto | scraper | api | off`.
+  `PRICECHARTING_TOKEN` usa l'API oficial; si no, el scraper gratuït (FlareSolverr si
+  `FLARESOLVERR_URL` està definit; si no, Chrome CDP local). Valors:
+  `auto | scraper | api | off`.
 
 Limitacions del scraper: depèn de les classes HTML de PriceCharting (`td.title`,
 `td.console`, `td.used_price`, `td.cib_price`, `td.new_price`); si la web canvia el layout
-caldrà ajustar-les. El primer accés pot trigar ~5-10 s mentre Cloudflare valida el
-navegador; la resta de cerques de la tanda són més ràpides. En proves amb Chrome real al
-macOS amfitrió funciona; en canvi, amb **Docker Desktop + Xvfb** Cloudflare no ha resolt el
-repte (es queda a «Just a moment»). Si el teu entorn Docker el bloqueja, caldrà un
-navegador amb sessió/display real o configurar `PRICECHARTING_TOKEN`. Respecta els termes
-d'ús de PriceCharting i fes-ne un ús personal/raonable (una cerca per joc i refresc
-setmanal).
+caldrà ajustar-les. FlareSolverr és un contenidor extern (no es construeix al workflow) i
+el primer repte pot trigar ~10-15 s; la resta de peticions de la sessió són ràpides. En
+proves amb Docker Desktop en aquesta màquina, FlareSolverr ha resolt el repte i el
+`scraper` ha escrit la cotització correctament. Respecta els termes d'ús de PriceCharting
+i fes-ne un ús personal/raonable (una cerca per joc i refresc setmanal).
 
 ## Estructura
 
@@ -296,10 +308,11 @@ apps/
     src/catalog.ts     Lookup cache-first, single-flight, alta manual
     src/pricing.ts     Lectura del snapshot compartit, valoració i objectius
     src/config.ts      Configuració i càrrega opcional de .env
-  scraper/             Servei de cotitzacions (Chrome/Chromium + Xvfb)
+  scraper/             Servei de cotitzacions (Node lleuger + volum compartit)
     src/index.ts       Bucle de polling a l'API i escriptura del snapshot
     src/worker.ts      Cicle de refresc, TTL 7 dies, not-found i backoff
-    src/pricechartingScraper.ts  Scraper gratuït via Chrome CDP
+    src/flaresolverrScraper.ts   Client FlareSolverr + parser HTML (cheerio)
+    src/pricechartingScraper.ts  Fallback local via Chrome CDP
     src/providers.ts   auto (API amb token o scraper) | scraper | api | off
   web/                 React + Vite
     src/components/    AuthScreen, Dashboard, AddGame, Scanner, Library
@@ -344,6 +357,8 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 | `PRICE_QUOTES_FILE` | `./data/prices/quotes.json` (local) / `/data/prices/quotes.json` (Docker) | Snapshot compartit: l'API el llegeix i el scraper l'escriu |
 | `PRICE_INTERNAL_TOKEN` | `local-price-scraper` | Secret Bearer entre l'API i el scraper; canvia'l en producció |
 | `API_BASE_URL` | `http://127.0.0.1:3001` (scraper) / `http://api:3001` (compose) | URL interna on el scraper demana `/internal/price-targets` |
+| `FLARESOLVERR_URL` | buit (local) / `http://flaresolverr:8191/v1` (compose) | Endpoint de FlareSolverr per resoldre Cloudflare; si és buit s'usa Chrome CDP local |
+| `FLARESOLVERR_SESSION` | `vgm-scraper` | Nom de la sessió persistent de FlareSolverr |
 | `PRICE_SOURCE` | `auto` | `auto` (API si hi ha token, si no scraper) \| `scraper` \| `api` \| `off` |
 | `PRICECHARTING_TOKEN` | buit | Opcional: token de l'API oficial de PriceCharting; no cal per al scraper |
 | `PRICE_SCRAPER_CHROME_PATH` | auto | Ruta a Chrome/Chromium (`CHROME_PATH` també s'accepta) |
@@ -484,7 +499,8 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 - `packages/launchbox`: 5 tests (importació XML→SQLite, noms alternatius, preferència de
   plataforma, Stripping d'edició, cerca parcial per prefix/subcadena, tria de portada per
   regió, DB absent i recompte de títols per plataforma canònica).
-- `apps/scraper`: 5 tests (parser de preus, cicle de refresc TTL 7 dies, not-found, backoff i snapshot atòmic).
+- `apps/scraper`: 7 tests (parser de preus, cicle de refresc TTL 7 dies, not-found, backoff, snapshot atòmic i client/parser de FlareSolverr).
+- `apps/scraper` + `packages/providers` + `packages/launchbox` + `apps/api`: **80 tests** en total.
 - `apps/api`: 35 tests (31 d'integració + 4 de preus): auth amb cookie HttpOnly i rebuig de Bearer/query
   token, multi-usuari, cache-first, cache negativa, alta manual, prioritat LaunchBox →
   IGDB, fallback IGDB, IGDB caigut, cerca IGDB, cerca per nom amb prioritat/fallback,
@@ -506,8 +522,9 @@ Hi ha tres imatges publicades a GHCR pel workflow de GitHub Actions:
 
 - `ghcr.io/krosk93/videogame-manager-api` (API Fastify; rutes a l'arrel; usuari `node`,
   healthcheck `/health`, porta interna 3001; munta `price-data` en **només lectura**).
-- `ghcr.io/krosk93/videogame-manager-scraper` (Node + Chromium + Xvfb; demana els
-  objectius a l'API, scrapeja PriceCharting i escriu `quotes.json` al volum `price-data`).
+- `ghcr.io/krosk93/videogame-manager-scraper` (Node lleuger; demana els objectius a
+  l'API, scrapeja PriceCharting via FlareSolverr i escriu `quotes.json` al volum
+  `price-data`).
 - `ghcr.io/krosk93/videogame-manager-web` (Nginx només estàtic: build de Vite + fallback
   SPA per `/u/:slug`, porta interna 8080). **No fa proxy de l'API.**
 
@@ -530,6 +547,10 @@ docker compose up -d
   lectura/escriptura al contenidor `scraper` (`/data/prices/quotes.json`). El `scraper`
   espera que l'API estigui `healthy` i li demana els objectius cada 30 s amb
   `PRICE_INTERNAL_TOKEN`; l'API només llegeix el snapshot per calcular les valoracions.
+- El servei extern **`flaresolverr`** (`ghcr.io/flaresolverr/flaresolverr:latest`) resol
+  el repte Cloudflare amb Selenium + undetected-chromedriver; només és visible dins la
+  xarxa de Compose (`expose: 8191`, sense port publicat). El `scraper` li envia
+  `sessions.create` / `request.get` / `sessions.destroy`.
 - **Primer arrencada**: l'entrypoint de l'API descarrega `Metadata.zip` (~107 MB) i
   importa el catàleg LaunchBox dins el volum (~1–2 min). És best-effort: si falla,
   l'API arrenca igualment. Posa `LAUNCHBOX_AUTO_SYNC=0` per saltar-ho; per refrescar el

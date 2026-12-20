@@ -32,6 +32,8 @@ export const config = {
   apiBaseUrl: (env("API_BASE_URL") ?? "http://127.0.0.1:3001").replace(/\/$/, ""),
   priceInternalToken: env("PRICE_INTERNAL_TOKEN") ?? "local-price-scraper",
   quotesFile: resolvePath(env("PRICE_QUOTES_FILE"), path.join(projectRoot, "data/prices/quotes.json")),
+  flareSolverrUrl: env("FLARESOLVERR_URL"),
+  flareSolverrSession: env("FLARESOLVERR_SESSION") ?? "vgm-scraper",
 
   priceSource: (env("PRICE_SOURCE") ?? "auto").toLowerCase(),
   priceChartingToken: env("PRICECHARTING_TOKEN"),
