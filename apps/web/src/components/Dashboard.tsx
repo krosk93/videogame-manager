@@ -16,6 +16,7 @@ type View = "library" | "wishlist" | "share";
 export function Dashboard({ user, onLoggedOut }: Props) {
   const [view, setView] = useState<View>("library");
   const [items, setItems] = useState<LibraryItem[]>([]);
+  const [platformTotals, setPlatformTotals] = useState<Record<string, number>>({});
   const [wishlist, setWishlist] = useState<WishlistItem[]>([]);
   const [libraryLoading, setLibraryLoading] = useState(true);
   const [wishlistLoading, setWishlistLoading] = useState(true);
@@ -29,7 +30,10 @@ export function Dashboard({ user, onLoggedOut }: Props) {
     api
       .listLibrary()
       .then((res) => {
-        if (!cancelled) setItems(res.items);
+        if (!cancelled) {
+          setItems(res.items);
+          setPlatformTotals(res.platformTotals ?? {});
+        }
       })
       .catch((err) => {
         if (!cancelled) {
@@ -181,6 +185,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
           <AddGame key="library-add" mode="library" onAdded={handleLibraryAdded} />
           <Library
             items={items}
+            platformTotals={platformTotals}
             loading={libraryLoading}
             error={libraryError}
             onDelete={handleDeleteLibrary}

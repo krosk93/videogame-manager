@@ -83,6 +83,7 @@ export const libraryItems = sqliteTable(
     platform: text("platform").notNull(),
     ownership: text("ownership").notNull().default("physical"),
     status: text("status").notNull().default("owned"),
+    region: text("region"),
     condition: text("condition"),
     notes: text("notes"),
     acquiredAt: text("acquired_at"),

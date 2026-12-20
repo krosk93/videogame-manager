@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { canonicalizePlatform } from "@vgm/providers";
 import type { LibraryItem } from "../api";
 import { coverStyle, initials, metadataSourceInfo } from "../format";
 import {
@@ -6,39 +7,60 @@ import {
   type LibrarySortDirection,
   type LibrarySortKey,
 } from "../librarySort";
+import { computePlatformStats } from "../platformStats";
 import { EditItemModal } from "./EditItemModal";
 import { LibrarySortControls } from "./LibrarySortControls";
+import { PlatformOverview } from "./PlatformOverview";
 
 interface Props {
   items: LibraryItem[];
+  platformTotals: Record<string, number>;
   loading: boolean;
   error?: string | null;
   onDelete: (id: string) => Promise<void>;
   onUpdated: (item: LibraryItem) => void;
 }
 
-export function Library({ items, loading, error, onDelete, onUpdated }: Props) {
+export function Library({ items, platformTotals, loading, error, onDelete, onUpdated }: Props) {
   const [filter, setFilter] = useState("");
+  const [platformFilter, setPlatformFilter] = useState("all");
   const [sortBy, setSortBy] = useState<LibrarySortKey>("name");
   const [sortDirection, setSortDirection] = useState<LibrarySortDirection>("asc");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [editing, setEditing] = useState<LibraryItem | null>(null);
 
+  const platformStats = useMemo(
+    () => computePlatformStats(items, platformTotals),
+    [items, platformTotals],
+  );
+  const activePlatform =
+    platformFilter !== "all" && platformStats.some((stat) => stat.platform === platformFilter)
+      ? platformFilter
+      : "all";
+
   const filtered = useMemo(() => {
+    const byPlatform =
+      activePlatform === "all"
+        ? items
+        : items.filter(
+            (item) =>
+              (canonicalizePlatform(item.platform) ?? item.platform) === activePlatform,
+          );
     const query = filter.trim().toLowerCase();
-    if (!query) return items;
-    return items.filter((item) =>
+    if (!query) return byPlatform;
+    return byPlatform.filter((item) =>
       [
         item.game.name,
         item.product?.title ?? "",
         item.platform,
+        item.region ?? "",
         item.condition ?? "",
         item.notes ?? "",
         item.product?.gtin ?? "",
       ].some((value) => value.toLowerCase().includes(query)),
     );
-  }, [items, filter]);
+  }, [items, filter, activePlatform]);
 
   const stats = useMemo(
     () => ({
@@ -103,7 +125,7 @@ export function Library({ items, loading, error, onDelete, onUpdated }: Props) {
         <input
           className="input search-input"
           type="search"
-          placeholder="Filtrar per títol, plataforma, notes o codi…"
+          placeholder="Filtrar per títol, plataforma, regió, notes o codi…"
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
           aria-label="Filtrar biblioteca"
@@ -118,6 +140,15 @@ export function Library({ items, loading, error, onDelete, onUpdated }: Props) {
           }
         />
       </div>
+
+      {items.length > 0 ? (
+        <PlatformOverview
+          stats={platformStats}
+          active={activePlatform}
+          totalItems={items.length}
+          onSelect={setPlatformFilter}
+        />
+      ) : null}
 
       {error ? (
         <div className="error-banner" role="alert">
@@ -209,6 +240,7 @@ export function Library({ items, loading, error, onDelete, onUpdated }: Props) {
                       {item.ownership === "physical" ? "Físic" : "Digital"}
                     </span>
                     <span className="badge platform">{item.platform}</span>
+                    {item.region ? <span className="badge subtle">{item.region}</span> : null}
                     {item.condition ? (
                       <span className="badge subtle">{item.condition}</span>
                     ) : null}
@@ -228,7 +260,6 @@ export function Library({ items, loading, error, onDelete, onUpdated }: Props) {
                   {item.product ? (
                     <p className="meta-line">
                       <span className="mono">{item.product.gtin}</span>
-                      {item.product.region ? ` · ${item.product.region}` : ""}
                       {item.product.edition ? ` · ${item.product.edition}` : ""}
                     </p>
                   ) : (

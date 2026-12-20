@@ -12,6 +12,7 @@ import {
   type TitleCodeLookupResult,
   type TitleCodeProvider,
 } from "@vgm/providers";
+import type { PlatformCatalog } from "@vgm/launchbox";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app";
 import { normalizeStoredPlatforms } from "../src/catalog";
@@ -77,6 +78,7 @@ async function createCtx(
     metadata?: FakeMetadataProvider;
     metadataProviders?: FakeMetadataProvider[];
     titleCodeProvider?: TitleCodeProvider;
+    platformCatalog?: PlatformCatalog;
   } = {},
 ): Promise<Ctx> {
   const provider = new FakeProvider();
@@ -88,6 +90,7 @@ async function createCtx(
     providers: [provider],
     metadataProviders,
     titleCodeProvider: options.titleCodeProvider,
+    platformCatalog: options.platformCatalog,
     negativeCacheTtlMs: 60_000,
     enrichmentRetryMs: 60_000,
   });
@@ -1111,6 +1114,96 @@ describe("API", () => {
       });
     });
 
+    it("stores and edits physical game region, ignores it for digital, and exposes LaunchBox platform totals", async () => {
+      const platformCatalog: PlatformCatalog = {
+        totals: () => ({ "PlayStation 5": 1080, "Xbox One": 1295 }),
+      };
+      const local = await createCtx({ platformCatalog });
+      try {
+        const { token } = await register(local.app);
+
+        // Barcode lookup defaults to the product release region unless overridden.
+        const fromCode = await local.app.inject({
+          method: "POST",
+          url: "/library/items",
+          headers: auth(token),
+          payload: { code: "5021290092723", ownership: "physical" },
+        });
+        expect(fromCode.statusCode).toBe(201);
+        expect(fromCode.json().item.region).toBe("PAL ES");
+
+        const manual = await local.app.inject({
+          method: "POST",
+          url: "/library/items/manual",
+          headers: auth(token),
+          payload: {
+            title: "Region Game",
+            platform: "PlayStation 5",
+            ownership: "physical",
+            region: "PAL UK",
+          },
+        });
+        expect(manual.statusCode).toBe(201);
+        expect(manual.json().item).toMatchObject({ region: "PAL UK", platform: "PlayStation 5" });
+        const itemId = manual.json().item.id as string;
+
+        const patched = await local.app.inject({
+          method: "PATCH",
+          url: `/library/items/${itemId}`,
+          headers: auth(token),
+          payload: { region: "NTSC US" },
+        });
+        expect(patched.statusCode).toBe(200);
+        expect(patched.json().item.region).toBe("NTSC US");
+
+        const digital = await local.app.inject({
+          method: "POST",
+          url: "/library/items/manual",
+          headers: auth(token),
+          payload: {
+            title: "Digital Region Game",
+            platform: "PlayStation 5",
+            ownership: "digital",
+            region: "PAL ES",
+          },
+        });
+        expect(digital.statusCode).toBe(201);
+        expect(digital.json().item.region).toBeNull();
+
+        const digitalToPhysical = await local.app.inject({
+          method: "PATCH",
+          url: `/library/items/${digital.json().item.id}`,
+          headers: auth(token),
+          payload: { ownership: "physical", region: "JP" },
+        });
+        expect(digitalToPhysical.statusCode).toBe(200);
+        expect(digitalToPhysical.json().item.region).toBe("JP");
+
+        const library = await local.app.inject({
+          method: "GET",
+          url: "/library",
+          headers: auth(token),
+        });
+        expect(library.statusCode).toBe(200);
+        expect(library.json().platformTotals).toEqual({
+          "PlayStation 5": 1080,
+          "Xbox One": 1295,
+        });
+
+        const invalidRegion = await local.app.inject({
+          method: "PATCH",
+          url: `/library/items/${itemId}`,
+          headers: auth(token),
+          payload: { region: 123 },
+        });
+        expect(invalidRegion.statusCode).toBe(400);
+        expect(invalidRegion.json().error).toBe("INVALID_REGION");
+      } finally {
+        await local.app.close();
+        local.sqlite.close();
+      }
+    });
+
     it("rejects malformed ownership and missing titles", async () => {
       const { app } = ctx;
       const { token } = await register(app);
@@ -1559,8 +1652,10 @@ describe("API", () => {
       expect(body.items[0]).toMatchObject({
         platform: "Xbox One",
         condition: "Molt bo",
+        region: "PAL UK",
         game: { name: "Call of Duty: Black Ops 4" },
       });
+      expect(body.platformTotals).toEqual({});
       expect(body.items[0].notes).toBeUndefined();
       expect(body.items[0].product).toMatchObject({ code: "5030917245886", region: "PAL UK" });
       expect(body.items[0].product.source).toBeUndefined();

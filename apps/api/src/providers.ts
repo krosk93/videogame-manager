@@ -11,7 +11,7 @@ import {
   type GameMetadataProvider,
   type TitleCodeProvider,
 } from "@vgm/providers";
-import { createLaunchBoxProvider } from "@vgm/launchbox";
+import { createLaunchBoxPlatformCatalog, createLaunchBoxProvider, type PlatformCatalog } from "@vgm/launchbox";
 import { config } from "./config";
 
 /**
@@ -72,6 +72,11 @@ export function buildMetadataProviders(): GameMetadataProvider[] {
   }
 
   return providers;
+}
+
+/** LaunchBox distinct-title totals per canonical platform (for coverage). */
+export function buildPlatformCatalog(): PlatformCatalog {
+  return createLaunchBoxPlatformCatalog({ dbPath: config.launchboxDbPath });
 }
 
 /** Publisher/disc serial resolver (SLES-53044, SLUS-20872, …). */

@@ -752,6 +752,67 @@ select.input {
   flex: 0 0 auto;
 }
 
+.platform-overview {
+  margin-bottom: 14px;
+}
+
+.platform-overview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.platform-overview-head .hint {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--muted-2);
+}
+
+.platform-overview .chip-row {
+  margin-bottom: 8px;
+}
+
+.platform-coverage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(124, 92, 255, 0.3);
+  border-radius: 12px;
+  background: rgba(124, 92, 255, 0.08);
+}
+
+.platform-coverage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 0.84rem;
+}
+
+.platform-coverage-head span {
+  color: var(--muted);
+}
+
+.coverage-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.coverage-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #7c5cff, #4ea1ff);
+  transition: width 0.25s ease;
+}
+
 .library-panel .error-banner {
   margin: 0 0 12px;
 }

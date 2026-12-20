@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { canonicalizePlatform } from "@vgm/providers";
 import { api, ApiError, type PublicLibrary as PublicLibraryData } from "../api";
 import { coverStyle, initials, metadataSourceInfo } from "../format";
 import {
@@ -6,8 +7,10 @@ import {
   type LibrarySortDirection,
   type LibrarySortKey,
 } from "../librarySort";
+import { computePlatformStats } from "../platformStats";
 import { LibrarySortControls } from "./LibrarySortControls";
 import { LogoMark } from "./Logo";
+import { PlatformOverview } from "./PlatformOverview";
 
 function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) {
   const meta = metadataSourceInfo(item.game.metadataSource);
@@ -34,6 +37,7 @@ function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) 
             {item.ownership === "physical" ? "Físic" : "Digital"}
           </span>
           <span className="badge platform">{item.platform}</span>
+          {item.region ? <span className="badge subtle">{item.region}</span> : null}
           {item.condition ? <span className="badge subtle">{item.condition}</span> : null}
           <span className={`badge ${meta.className}`} title={meta.title}>
             {meta.label}
@@ -46,8 +50,9 @@ function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) 
         </div>
         {item.product ? (
           <p className="meta-line">
-            {item.product.region ? item.product.region : "Release"}
-            {item.product.edition ? ` · ${item.product.edition}` : ""}
+            {[item.product.edition, item.game.releaseDate?.slice(0, 4)]
+              .filter(Boolean)
+              .join(" · ") || "Release"}
           </p>
         ) : null}
       </div>
@@ -60,6 +65,7 @@ export function PublicLibrary({ slug }: { slug: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [platformFilter, setPlatformFilter] = useState("all");
   const [sortBy, setSortBy] = useState<LibrarySortKey>("name");
   const [sortDirection, setSortDirection] = useState<LibrarySortDirection>("asc");
 
@@ -88,19 +94,37 @@ export function PublicLibrary({ slug }: { slug: string }) {
     };
   }, [slug]);
 
+  const items = data?.items ?? [];
+  const platformTotals = data?.platformTotals ?? {};
+  const platformStats = useMemo(
+    () => computePlatformStats(items, platformTotals),
+    [items, platformTotals],
+  );
+  const activePlatform =
+    platformFilter !== "all" && platformStats.some((stat) => stat.platform === platformFilter)
+      ? platformFilter
+      : "all";
+
   const filtered = useMemo(() => {
-    const items = data?.items ?? [];
+    const byPlatform =
+      activePlatform === "all"
+        ? items
+        : items.filter(
+            (item) =>
+              (canonicalizePlatform(item.platform) ?? item.platform) === activePlatform,
+          );
     const query = filter.trim().toLowerCase();
-    if (!query) return items;
-    return items.filter((item) =>
+    if (!query) return byPlatform;
+    return byPlatform.filter((item) =>
       [
         item.game.name,
         item.platform,
+        item.region ?? "",
         item.condition ?? "",
         item.game.genres.join(" "),
       ].some((value) => value.toLowerCase().includes(query)),
     );
-  }, [data, filter]);
+  }, [items, filter, activePlatform]);
 
   const stats = useMemo(
     () => ({
@@ -181,7 +205,7 @@ export function PublicLibrary({ slug }: { slug: string }) {
                 <input
                   className="input search-input"
                   type="search"
-                  placeholder="Filtrar per títol, plataforma, condició o gènere…"
+                  placeholder="Filtrar per títol, plataforma, regió, condició o gènere…"
                   value={filter}
                   onChange={(event) => setFilter(event.target.value)}
                   aria-label="Filtrar biblioteca pública"
@@ -196,6 +220,15 @@ export function PublicLibrary({ slug }: { slug: string }) {
                   }
                 />
               </div>
+
+              {items.length > 0 ? (
+                <PlatformOverview
+                  stats={platformStats}
+                  active={activePlatform}
+                  totalItems={items.length}
+                  onSelect={setPlatformFilter}
+                />
+              ) : null}
 
               {data.items.length === 0 ? (
                 <div className="empty">

@@ -7,7 +7,7 @@ import {
   type Ownership,
   type WishlistItem,
 } from "../api";
-import { CONDITIONS, PLATFORMS } from "../constants";
+import { CONDITIONS, PLATFORMS, REGIONS } from "../constants";
 import { metadataSourceInfo } from "../format";
 
 type EditMode = "library" | "wishlist";
@@ -33,6 +33,7 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
     canonicalizePlatform(item.platform) ?? item.platform,
   );
   const [ownership, setOwnership] = useState<Ownership>(libraryItem?.ownership ?? "physical");
+  const [region, setRegion] = useState(libraryItem?.region ?? "");
   const [status, setStatus] = useState<ItemStatus>(libraryItem?.status ?? "owned");
   const [condition, setCondition] = useState(libraryItem?.condition ?? "");
   const [notes, setNotes] = useState(item.notes ?? "");
@@ -65,6 +66,7 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
           platform: finalPlatform,
           ownership,
           status,
+          region: ownership === "physical" ? region.trim() || null : null,
           condition: condition || null,
           notes: notes.trim() || null,
         });
@@ -207,6 +209,28 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
                     ))}
                   </select>
                 </div>
+                {ownership === "physical" ? (
+                  <div className="field">
+                    <label className="label" htmlFor="edit-region">
+                      Regió
+                    </label>
+                    <input
+                      id="edit-region"
+                      className="input"
+                      type="text"
+                      list="edit-region-options"
+                      placeholder="PAL ES, US, JP…"
+                      value={region}
+                      onChange={(event) => setRegion(event.target.value)}
+                      disabled={saving}
+                    />
+                    <datalist id="edit-region-options">
+                      {REGIONS.map((option) => (
+                        <option key={option} value={option} />
+                      ))}
+                    </datalist>
+                  </div>
+                ) : null}
               </>
             ) : null}
 

@@ -71,6 +71,7 @@ export function migrate(sqlite: Database.Database): void {
       platform TEXT NOT NULL,
       ownership TEXT NOT NULL DEFAULT 'physical',
       status TEXT NOT NULL DEFAULT 'owned',
+      region TEXT,
       condition TEXT,
       notes TEXT,
       acquired_at TEXT,
@@ -146,6 +147,24 @@ export function migrate(sqlite: Database.Database): void {
   ensureColumn(sqlite, "users", "share_slug", "TEXT");
   ensureColumn(sqlite, "users", "library_public", "INTEGER NOT NULL DEFAULT 0");
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_share_slug ON users(share_slug)");
+
+  const addedLibraryRegion = ensureColumn(sqlite, "library_items", "region", "TEXT");
+  if (addedLibraryRegion) {
+    // Seed the new per-item region from the already resolved product release region.
+    sqlite.exec(`
+      UPDATE library_items
+      SET region = (
+        SELECT products.region FROM products WHERE products.id = library_items.product_id
+      )
+      WHERE region IS NULL
+        AND ownership = 'physical'
+        AND product_id IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM products
+          WHERE products.id = library_items.product_id AND products.region IS NOT NULL
+        )
+    `);
+  }
 }
 
 function ensureColumn(
@@ -153,9 +172,9 @@ function ensureColumn(
   table: string,
   column: string,
   definition: string,
-): void {
+): boolean {
   const columns = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  if (!columns.some((entry) => entry.name === column)) {
-    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  }
+  if (columns.some((entry) => entry.name === column)) return false;
+  sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  return true;
 }

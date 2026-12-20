@@ -44,6 +44,7 @@ export interface LibraryItem {
   platform: string;
   ownership: Ownership;
   status: ItemStatus;
+  region: string | null;
   condition: string | null;
   notes: string | null;
   acquiredAt: string | null;
@@ -95,6 +96,7 @@ export interface PublicLibraryItem {
   platform: string;
   ownership: Ownership;
   status: ItemStatus;
+  region: string | null;
   condition: string | null;
   createdAt: string;
   game: Game;
@@ -105,6 +107,7 @@ export interface PublicLibrary {
   owner: { name: string };
   slug: string;
   items: PublicLibraryItem[];
+  platformTotals: Record<string, number>;
 }
 
 export interface GameMetadataCandidate {
@@ -231,6 +234,7 @@ export interface AddByCodeInput {
   condition?: string;
   notes?: string;
   platform?: string;
+  region?: string;
 }
 
 export interface AddManualInput {
@@ -305,6 +309,7 @@ export const api = {
     ownership: Ownership;
     condition?: string;
     notes?: string;
+    region?: string;
   }) {
     return request<{ item: LibraryItem }>("/library/items/metadata", {
       method: "POST",
@@ -313,7 +318,7 @@ export const api = {
   },
 
   listLibrary() {
-    return request<{ items: LibraryItem[] }>("/library");
+    return request<{ items: LibraryItem[]; platformTotals: Record<string, number> }>("/library");
   },
 
   addByCode(input: AddByCodeInput) {
@@ -337,6 +342,7 @@ export const api = {
       platform?: string;
       ownership?: Ownership;
       status?: ItemStatus;
+      region?: string | null;
       condition?: string | null;
       notes?: string | null;
     },
@@ -405,7 +411,7 @@ export const api = {
 
   acquireWishlistItem(
     id: string,
-    input: { ownership?: Ownership; condition?: string; notes?: string } = {},
+    input: { ownership?: Ownership; condition?: string; notes?: string; region?: string } = {},
   ) {
     return request<{ item: LibraryItem }>(
       `/wishlist/items/${encodeURIComponent(id)}/acquire`,

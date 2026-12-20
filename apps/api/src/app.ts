@@ -8,6 +8,7 @@ import Fastify, {
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import { and, desc, eq } from "drizzle-orm";
+import type { PlatformCatalog } from "@vgm/launchbox";
 import {
   games,
   libraryItems,
@@ -79,6 +80,8 @@ export interface BuildAppOptions {
   providers: BarcodeProvider[];
   /** Metadata providers in priority order (LaunchBox offline first, IGDB fallback). */
   metadataProviders?: GameMetadataProvider[];
+  /** LaunchBox distinct-title totals per canonical platform. */
+  platformCatalog?: PlatformCatalog;
   titleCodeProvider?: TitleCodeProvider;
   logger?: FastifyServerOptions["logger"];
   negativeCacheTtlMs?: number;
@@ -303,6 +306,7 @@ function publicItemDto(row: { item: LibraryItemRow; game: GameRow; product: Prod
     platform: dto.platform,
     ownership: dto.ownership,
     status: dto.status,
+    region: dto.region,
     condition: dto.condition,
     createdAt: dto.createdAt,
     game: dto.game,
@@ -340,6 +344,7 @@ function itemDto(row: { item: LibraryItemRow; game: GameRow; product: ProductRow
     platform: platformOrFallback(item.platform),
     ownership: item.ownership,
     status: item.status,
+    region: item.ownership === "physical" ? (item.region ?? product?.region ?? null) : null,
     condition: item.condition,
     notes: item.notes,
     acquiredAt: item.acquiredAt,
@@ -363,6 +368,14 @@ export function buildApp(options: BuildAppOptions) {
     negativeCacheTtlMs: options.negativeCacheTtlMs,
     enrichmentRetryMs: options.enrichmentRetryMs,
   });
+
+  function readPlatformTotals(): Record<string, number> {
+    try {
+      return options.platformCatalog?.totals() ?? {};
+    } catch {
+      return {};
+    }
+  }
 
   app.register(cookie);
   app.register(cors, {
@@ -738,7 +751,7 @@ export function buildApp(options: BuildAppOptions) {
       .orderBy(desc(libraryItems.createdAt))
       .all();
 
-    return { items: rows.map(itemDto) };
+    return { items: rows.map(itemDto), platformTotals: readPlatformTotals() };
   });
 
   app.post<{ Body: Record<string, unknown> }>(
@@ -764,6 +777,7 @@ export function buildApp(options: BuildAppOptions) {
           .send({ error: "INVALID_STATUS", message: "status no vàlid" });
       }
       const platformInput = parsePlatform(body.platform);
+      const regionInput = asText(body.region, 80);
 
       if (isTitleCode(code)) {
         let tc;
@@ -794,6 +808,8 @@ export function buildApp(options: BuildAppOptions) {
           platform: platformOrFallback(platformInput ?? tc.titleCode.platform),
           ownership,
           status,
+          region:
+            ownership === "physical" ? (regionInput ?? tc.titleCode.region ?? null) : null,
           condition: asText(body.condition, 80),
           notes: asText(body.notes, 2000),
           acquiredAt: asText(body.acquiredAt, 40),
@@ -836,6 +852,8 @@ export function buildApp(options: BuildAppOptions) {
         platform: platformOrFallback(platformInput ?? outcome.product.platform),
         ownership,
         status,
+        region:
+          ownership === "physical" ? (regionInput ?? outcome.product.region ?? null) : null,
         condition: asText(body.condition, 80),
         notes: asText(body.notes, 2000),
         acquiredAt: asText(body.acquiredAt, 40),
@@ -873,13 +891,14 @@ export function buildApp(options: BuildAppOptions) {
 
       const code = asText(body.code, 64);
       const platformInput = parsePlatform(body.platform);
+      const regionInput = asText(body.region, 80);
       let manual: ManualProductResult;
       try {
         manual = await catalog.upsertManualProduct({
           title,
           code: code ?? undefined,
           platform: platformInput ?? undefined,
-          region: asText(body.region, 80) ?? undefined,
+          region: ownership === "physical" ? (regionInput ?? undefined) : undefined,
           edition: asText(body.edition, 80) ?? undefined,
         });
       } catch (error) {
@@ -898,6 +917,10 @@ export function buildApp(options: BuildAppOptions) {
         ),
         ownership,
         status,
+        region:
+          ownership === "physical"
+            ? (regionInput ?? manual.product?.region ?? manual.titleCode?.region ?? null)
+            : null,
         condition: asText(body.condition, 80),
         notes: asText(body.notes, 2000),
         acquiredAt: asText(body.acquiredAt, 40),
@@ -939,6 +962,7 @@ export function buildApp(options: BuildAppOptions) {
       let game;
       let platformDefault = candidate.platforms[0] ?? "Other";
       const requestedPlatform = parsePlatform(body.platform);
+      const regionInput = asText(body.region, 80);
       if (candidate.source === "title_code") {
         let tc;
         try {
@@ -967,6 +991,7 @@ export function buildApp(options: BuildAppOptions) {
         platform: platformOrFallback(requestedPlatform ?? platformDefault),
         ownership,
         status,
+        region: ownership === "physical" ? regionInput : null,
         condition: asText(body.condition, 80),
         notes: asText(body.notes, 2000),
         acquiredAt: asText(body.acquiredAt, 40),
@@ -1020,6 +1045,13 @@ export function buildApp(options: BuildAppOptions) {
         }
         patch.platform = platform;
       }
+      if ("region" in body) {
+        if (body.region === null) patch.region = null;
+        else if (typeof body.region === "string") patch.region = asText(body.region, 80);
+        else {
+          return reply.code(400).send({ error: "INVALID_REGION", message: "Regió no vàlida" });
+        }
+      }
       if ("condition" in body) {
         if (body.condition === null) patch.condition = null;
         else if (typeof body.condition === "string") patch.condition = asText(body.condition, 80);
@@ -1042,6 +1074,10 @@ export function buildApp(options: BuildAppOptions) {
             .code(400)
             .send({ error: "INVALID_ACQUIRED_AT", message: "Data no vàlida" });
         }
+      }
+
+      if ((patch.ownership ?? existing.ownership) === "digital") {
+        patch.region = null;
       }
 
       const hasTitle = "title" in body;
@@ -1376,6 +1412,7 @@ export function buildApp(options: BuildAppOptions) {
       }
 
       const nowIso = new Date().toISOString();
+      const regionInput = asText(body.region, 80);
       const item: LibraryItemRow = {
         id: randomUUID(),
         userId: request.user!.id,
@@ -1384,6 +1421,10 @@ export function buildApp(options: BuildAppOptions) {
         platform: existing.item.platform,
         ownership,
         status: "owned",
+        region:
+          ownership === "physical"
+            ? (regionInput ?? existing.product?.region ?? null)
+            : null,
         condition: asText(body.condition, 80),
         notes: body.notes === undefined ? existing.item.notes : asText(body.notes, 2000),
         acquiredAt: asText(body.acquiredAt, 40),
@@ -1498,6 +1539,7 @@ export function buildApp(options: BuildAppOptions) {
         owner: { name: owner.name },
         slug: owner.shareSlug,
         items: rows.map(publicItemDto),
+        platformTotals: readPlatformTotals(),
       };
     },
   );

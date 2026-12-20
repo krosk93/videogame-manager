@@ -6,6 +6,7 @@ import { config } from "./config";
 import {
   buildBarcodeProviders,
   buildMetadataProviders,
+  buildPlatformCatalog,
   buildTitleCodeProvider,
 } from "./providers";
 
@@ -15,12 +16,14 @@ normalizeStoredPlatforms(db);
 
 const providers = buildBarcodeProviders();
 const metadataProviders = buildMetadataProviders();
+const platformCatalog = buildPlatformCatalog();
 const titleCodeProvider = buildTitleCodeProvider();
 
 const app = buildApp({
   db,
   providers,
   metadataProviders,
+  platformCatalog,
   titleCodeProvider,
   logger: {
     level: "info",

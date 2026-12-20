@@ -2,7 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createLaunchBoxProvider, importLaunchBoxFromXml } from "../src";
+import {
+  createLaunchBoxPlatformCatalog,
+  createLaunchBoxProvider,
+  importLaunchBoxFromXml,
+} from "../src";
 
 const FIXTURE_XML = `<?xml version="1.0" standalone="yes"?>
 <LaunchBox>
@@ -128,6 +132,21 @@ describe("LaunchBox offline catalog", () => {
 
     const missing = createLaunchBoxProvider({ dbPath: path.join(dir, "missing.db") });
     expect(await missing.searchGames("Gran Turismo")).toEqual([]);
+  });
+
+  it("counts distinct LaunchBox titles per canonical platform", () => {
+    const catalog = createLaunchBoxPlatformCatalog({ dbPath });
+    expect(catalog.totals()).toEqual({
+      "Xbox One": 1,
+      "PlayStation 2": 1,
+      Arcade: 1,
+      PlayStation: 1,
+    });
+
+    const missing = createLaunchBoxPlatformCatalog({
+      dbPath: path.join(dir, "missing.db"),
+    });
+    expect(missing.totals()).toEqual({});
   });
 
   it("finds games by partial title for the add-by-name flow", async () => {

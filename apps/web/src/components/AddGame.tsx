@@ -10,7 +10,7 @@ import {
   type WishlistItem,
 } from "../api";
 import { initBeep, playBeep } from "../beep";
-import { CONDITIONS, PLATFORMS } from "../constants";
+import { CONDITIONS, PLATFORMS, REGIONS } from "../constants";
 import { coverStyle, initials } from "../format";
 import { Scanner } from "./Scanner";
 
@@ -58,6 +58,7 @@ interface Props {
 
 interface PreviewFields {
   ownership: Ownership;
+  region: string;
   condition: string;
   notes: string;
 }
@@ -67,11 +68,17 @@ interface ManualDraft {
   title: string;
   platform: string;
   ownership: Ownership;
+  region: string;
   condition: string;
   notes: string;
 }
 
-const EMPTY_PREVIEW: PreviewFields = { ownership: "physical", condition: "", notes: "" };
+const EMPTY_PREVIEW: PreviewFields = {
+  ownership: "physical",
+  region: "",
+  condition: "",
+  notes: "",
+};
 
 function CameraIcon() {
   return (
@@ -94,6 +101,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<LookupSuccess | null>(null);
   const [previewFields, setPreviewFields] = useState<PreviewFields>(EMPTY_PREVIEW);
+  const [preferredRegion, setPreferredRegion] = useState("");
   const [manual, setManual] = useState<ManualDraft | null>(null);
   const [manualOrigin, setManualOrigin] = useState<ManualOrigin>("code");
   const [scanning, setScanning] = useState(false);
@@ -239,6 +247,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
       title: "",
       platform: "",
       ownership: rapidOwnership,
+      region: preferredRegion,
       condition: "",
       notes: "",
     });
@@ -279,6 +288,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
       title: name,
       platform: canonicalizePlatform(searchPlatform) ?? "",
       ownership: "physical",
+      region: preferredRegion,
       condition: "",
       notes: "",
     });
@@ -327,7 +337,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
   function selectCandidate(candidate: GameMetadataCandidate) {
     setSelected(candidate);
     setSelectedPlatform(pickPlatformForCandidate(candidate));
-    setPreviewFields(EMPTY_PREVIEW);
+    setPreviewFields({ ...EMPTY_PREVIEW, region: preferredRegion });
     setError(null);
   }
 
@@ -362,6 +372,10 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           candidate: selected,
           platform,
           ownership: previewFields.ownership,
+          region:
+            previewFields.ownership === "physical"
+              ? previewFields.region.trim() || undefined
+              : undefined,
           condition: previewFields.condition || undefined,
           notes: previewFields.notes.trim() || undefined,
         });
@@ -389,13 +403,18 @@ export function AddGame({ mode = "library", onAdded }: Props) {
       const result = await api.lookup(value);
       if (result.found) {
         setPreview(result);
-        setPreviewFields(EMPTY_PREVIEW);
+        setPreviewFields({
+          ...EMPTY_PREVIEW,
+          region:
+            result.product?.region ?? result.titleCode?.region ?? preferredRegion,
+        });
       } else {
         setManual({
           code: result.code || value,
           title: "",
           platform: "",
           ownership: "physical",
+          region: preferredRegion,
           condition: "",
           notes: "",
         });
@@ -428,6 +447,10 @@ export function AddGame({ mode = "library", onAdded }: Props) {
         const res = await api.addByCode({
           code: preview.code,
           ownership: previewFields.ownership,
+          region:
+            previewFields.ownership === "physical"
+              ? previewFields.region.trim() || undefined
+              : undefined,
           condition: previewFields.condition || undefined,
           notes: previewFields.notes.trim() || undefined,
         });
@@ -465,6 +488,8 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           code: manual.code.trim() || undefined,
           platform: canonicalizePlatform(manual.platform) ?? undefined,
           ownership: manual.ownership,
+          region:
+            manual.ownership === "physical" ? manual.region.trim() || undefined : undefined,
           condition: manual.condition || undefined,
           notes: manual.notes.trim() || undefined,
         });
@@ -870,6 +895,27 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                         ))}
                       </select>
                     </div>
+                    {previewFields.ownership === "physical" ? (
+                      <div className="field">
+                        <label className="label" htmlFor="selected-region">
+                          Regió
+                        </label>
+                        <input
+                          id="selected-region"
+                          className="input"
+                          type="text"
+                          list="region-options"
+                          placeholder="PAL ES, US, JP…"
+                          value={previewFields.region}
+                          onChange={(event) => {
+                            const region = event.target.value;
+                            setPreviewFields({ ...previewFields, region });
+                            setPreferredRegion(region);
+                          }}
+                          disabled={busy}
+                        />
+                      </div>
+                    ) : null}
                   </>
                 ) : null}
                 <div className="field span-2">
@@ -1018,6 +1064,26 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                     ))}
                   </select>
                 </div>
+                {previewFields.ownership === "physical" ? (
+                  <div className="field">
+                    <label className="label" htmlFor="preview-region">
+                      Regió
+                    </label>
+                    <input
+                      id="preview-region"
+                      className="input"
+                      type="text"
+                      list="region-options"
+                      placeholder="PAL ES, US, JP…"
+                      value={previewFields.region}
+                      onChange={(event) => {
+                        const region = event.target.value;
+                        setPreviewFields({ ...previewFields, region });
+                        setPreferredRegion(region);
+                      }}
+                    />
+                  </div>
+                ) : null}
               </>
             ) : null}
             <div className="field span-2">
@@ -1160,6 +1226,26 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                     ))}
                   </select>
                 </div>
+                {manual.ownership === "physical" ? (
+                  <div className="field">
+                    <label className="label" htmlFor="manual-region">
+                      Regió
+                    </label>
+                    <input
+                      id="manual-region"
+                      className="input"
+                      type="text"
+                      list="region-options"
+                      placeholder="PAL ES, US, JP…"
+                      value={manual.region}
+                      onChange={(event) => {
+                        const region = event.target.value;
+                        setManual({ ...manual, region });
+                        setPreferredRegion(region);
+                      }}
+                    />
+                  </div>
+                ) : null}
               </>
             ) : null}
             <div className={`field ${isWishlist ? "span-2" : ""}`}>
@@ -1191,6 +1277,11 @@ export function AddGame({ mode = "library", onAdded }: Props) {
       <datalist id="platform-options">
         {PLATFORMS.map((platform) => (
           <option key={platform} value={platform} />
+        ))}
+      </datalist>
+      <datalist id="region-options">
+        {REGIONS.map((region) => (
+          <option key={region} value={region} />
         ))}
       </datalist>
     </section>

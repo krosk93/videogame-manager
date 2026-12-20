@@ -151,22 +151,22 @@ no requereixen sessió.
 | GET | `/lookup/:code` | Lookup cache-first. Accepta **EAN/UPC** o **codi de títol** (`SLES-53044`, `SLES53044`, `SLUS20872`…). Retorna `kind: "barcode"` o `kind: "title_code"`. 404 `LOOKUP_NOT_FOUND` si no apareix; 503 `PROVIDER_UNAVAILABLE` si el proveïdor falla |
 | GET | `/search?q=…&platform=…&limit=…` | Cerca per nom o codi de títol. Si `q` és un serial (`SLES-53044`) el resol; si no, LaunchBox offline primer (exacte/àlies/prefix/subcadena) i IGDB com a fallback. Retorna `{ results, source }` |
 | GET | `/igdb/search?q=…` | Cerca candidats directament a IGDB (requereix IGDB configurat). 503 `IGDB_NOT_CONFIGURED` si no ho està |
-| GET | `/library` | Llista els jocs de l'usuari |
-| POST | `/library/items` | `{ code, ownership?, condition?, notes?, platform? }` → resol el codi (EAN/UPC o codi de títol) i l'afegeix |
-| POST | `/library/items/manual` | `{ title, code?, platform?, ownership?, condition?, notes? }` → alta o correcció manual |
-| POST | `/library/items/metadata` | `{ candidate, platform?, ownership?, condition?, notes? }` → afegeix un joc triat d'una cerca per nom (sense producte/GTIN) |
+| GET | `/library` | Llista els jocs de l'usuari (`items`) i `platformTotals` (títols únics per plataforma segons LaunchBox) |
+| POST | `/library/items` | `{ code, ownership?, condition?, notes?, platform?, region? }` → resol el codi (EAN/UPC o codi de títol) i l'afegeix; si és físic, la regió per defecte surt del producte/codi de títol |
+| POST | `/library/items/manual` | `{ title, code?, platform?, ownership?, region?, condition?, notes? }` → alta o correcció manual |
+| POST | `/library/items/metadata` | `{ candidate, platform?, ownership?, region?, condition?, notes? }` → afegeix un joc triat d'una cerca per nom (sense producte/GTIN) |
 | POST | `/wishlist/items/metadata` | `{ candidate, platform?, notes? }` → afegeix un joc triat d'una cerca per nom als desitjos |
-| PATCH | `/library/items/:id` | Actualitza `title` (títol del joc), `ownership`, `status`, `condition`, `notes`, `platform`, `acquiredAt`. En editar `title` o `platform`, reinicia i repeteix la cerca de metadata (LaunchBox → IGDB) |
+| PATCH | `/library/items/:id` | Actualitza `title` (títol del joc), `ownership`, `status`, `region`, `condition`, `notes`, `platform`, `acquiredAt`. En editar `title` o `platform`, reinicia i repeteix la cerca de metadata (LaunchBox → IGDB). En digital la regió es buida |
 | DELETE | `/library/items/:id` | Elimina un element de la biblioteca |
 | GET | `/wishlist` | Llista de desitjos + `groups` per plataforma (`?platform=` per filtrar) |
 | POST | `/wishlist/items` | `{ code, platform?, notes? }` → afegeix un joc als desitjos per EAN/UPC o codi de títol (409 si ja el tens o ja és a la llista) |
 | POST | `/wishlist/items/manual` | `{ title, code?, platform?, notes? }` → alta manual als desitjos |
 | PATCH | `/wishlist/items/:id` | Actualitza `title` (títol del joc), mou de plataforma (`platform`) o canvia `notes`; en editar `title`/`platform` repeteix la cerca de metadata |
 | DELETE | `/wishlist/items/:id` | Treu un element dels desitjos |
-| POST | `/wishlist/items/:id/acquire` | Passa el joc dels desitjos a la biblioteca (`ownership?`, `condition?`, `notes?`) |
+| POST | `/wishlist/items/:id/acquire` | Passa el joc dels desitjos a la biblioteca (`ownership?`, `region?`, `condition?`, `notes?`) |
 | GET | `/share` | Configuració de compartició `{ public, slug }` |
 | PUT | `/share` | `{ public, slug? }` → activa/desactiva la biblioteca pública o canvia el slug |
-| GET | `/public/libraries/:slug` | **Públic, sense auth.** Biblioteca pública (sense correu, notes ni desitjos) |
+| GET | `/public/libraries/:slug` | **Públic, sense auth.** Biblioteca pública (`items`, `platformTotals`, sense correu, notes ni desitjos) |
 
 Exemple amb cookie jar:
 
@@ -241,7 +241,7 @@ packages/
 - `products` (release/edició identificada per GTIN: títol, plataforma, regió, edició,
   font, confiança, verificat, payload cru)
 - `library_items` (per usuari: joc, producte opcional, plataforma, físic/digital, estat,
-  condició, notes)
+  regió, condició, notes)
 - `wishlist_items` (per usuari: joc, producte opcional, plataforma, notes; sense estat
   de propietat)
 - `title_codes` (codi de títol normalitzat → joc, plataforma, regió, font) i `title_code_misses`
@@ -276,8 +276,12 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 
 - Pestanyes **Biblioteca**, **Desitjos** i **Compartir** a la barra superior (amb comptadors).
 - Biblioteca amb estadístiques (jocs, títols, físics, digitals), filtre i eliminació.
-- Biblioteca privada i pública: filtre per text i ordenació per nom, plataforma o
-  condició, amb botó per canviar entre ascendent i descendent.
+- Biblioteca privada i pública: filtre per text, **filtre/vista per plataforma** amb
+  comptador `títols teus / total LaunchBox`, barra de cobertura de la plataforma
+  seleccionada i ordenació per nom, plataforma o condició (ascendent/descendent).
+- **Regió dels jocs físics**: camp editable amb suggeriments (`PAL ES`, `PAL UK`,
+  `NTSC US`…) a l'alta per codi, per nom, manual i a l'edició; es mostra a les targetes
+  privades i públiques. Si no s'indica, s'hereda la regió del producte o del codi de títol.
 - Plataformes amb noms canònics unificats a totes les vistes, formularis i desitjos.
 - Afegir per **codi de barres / codi de títol**, per **nom** o manualment, tant a la
   biblioteca com a la llista de desitjos. El camp de codi accepta EAN/UPC o serials com
@@ -372,21 +376,27 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
   definida a `packages/providers/src/platforms.ts` i compartida amb la web. Els valors
   antics de `products`, `title_codes`, `library_items` i `wishlist_items` es reescriuen
   automàticament en arrencar l'API.
+- **Cobertura per plataforma**: els totals de títols únics per plataforma surten del
+  SQLite offline de LaunchBox (`games` agrupats per plataforma canònica, calculat amb
+  cache per `mtime`). L'API els retorna com a `platformTotals` a `/library` i a la
+  biblioteca pública, i la web els combina amb els títols únics de l'usuari per mostrar
+  `teus / total` i el percentatge de cobertura.
 
 ## Proves i verificació
 
 - `packages/providers`: 30 tests (normalització GTIN, dígit de control, inferència i
   unificació de plataformes, neteja de títols, codis de títol/Title Screen, UPCitemdb,
   Barcode Report, Vault, EAN-Search, Barcode Lookup i IGDB amb `fetch` mockejat).
-- `packages/launchbox`: 4 tests (importació XML→SQLite, noms alternatius, preferència de
+- `packages/launchbox`: 5 tests (importació XML→SQLite, noms alternatius, preferència de
   plataforma, Stripping d'edició, cerca parcial per prefix/subcadena, tria de portada per
-  regió i DB absent).
-- `apps/api`: 28 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
+  regió, DB absent i recompte de títols per plataforma canònica).
+- `apps/api`: 29 tests d'integració (auth amb cookie HttpOnly i rebuig de Bearer/query
   token, multi-usuari, cache-first, cache negativa, alta manual, prioritat LaunchBox →
   IGDB, fallback IGDB, IGDB caigut, cerca IGDB, cerca per nom amb prioritat/fallback,
   alta per metadata a biblioteca i desitjos, edició de títol amb recerca de metadata
   LaunchBox/IGDB/Cap, lookup/cache/cerca/alta de codis de títol (SLES-53044) i alta
-  manual de serials, normalització de plataformes i migració de valors antics,
+  manual de serials, normalització de plataformes i migració de valors antics, regió dels
+  jocs físics (alta, edició i rebuig en digital), `platformTotals` de LaunchBox,
   desitjos agrupats/moguts/duplicats/convertits, compartició pública i privadesa).
 - Verificat manualment: `pnpm launchbox:sync` (194.147 jocs / 72.542 àlies / 376.591
   portades), consultes reals de LaunchBox per als 5 codis seed, portades 200 al CDN,
