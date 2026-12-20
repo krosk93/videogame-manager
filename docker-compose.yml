@@ -56,6 +56,9 @@ services:
       timeout: 5s
       retries: 10
       start_period: 180s
+    networks:
+      app-net:
+      price-net:
     security_opt:
       - no-new-privileges:true
     logging:
@@ -97,6 +100,9 @@ services:
         condition: service_healthy
       flaresolverr:
         condition: service_started
+    networks:
+      # Only reachable from api; never attached to the proxy-facing app-net.
+      price-net:
     security_opt:
       - no-new-privileges:true
     logging:
@@ -114,6 +120,9 @@ services:
       TZ: ${TZ:-Europe/Madrid}
     expose:
       - "8191"
+    networks:
+      # Internal only: no ports published and not on app-net.
+      price-net:
     logging:
       driver: json-file
       options:
@@ -140,6 +149,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    networks:
+      app-net:
     security_opt:
       - no-new-privileges:true
     logging:
@@ -151,3 +162,11 @@ services:
 volumes:
   app-data:
   price-data:
+
+networks:
+  # Proxy/web facing network (local loopback ports in this dev compose).
+  app-net:
+  # Private network for internal price collection (api <-> scraper <-> flaresolverr).
+  # Not `internal: true` because flaresolverr needs outbound internet to reach
+  # PriceCharting; no published ports or proxy attachment keeps it unreachable from outside.
+  price-net:

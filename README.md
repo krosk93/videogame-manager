@@ -548,9 +548,16 @@ docker compose up -d
   espera que l'API estigui `healthy` i li demana els objectius cada 30 s amb
   `PRICE_INTERNAL_TOKEN`; l'API només llegeix el snapshot per calcular les valoracions.
 - El servei extern **`flaresolverr`** (`ghcr.io/flaresolverr/flaresolverr:latest`) resol
-  el repte Cloudflare amb Selenium + undetected-chromedriver; només és visible dins la
-  xarxa de Compose (`expose: 8191`, sense port publicat). El `scraper` li envia
+  el repte Cloudflare amb Selenium + undetected-chromedriver. El `scraper` li envia
   `sessions.create` / `request.get` / `sessions.destroy`.
+- **Xarxes separades**: `app-net` (exposada al proxy invers: `api` + `web`) i `price-net`
+  (privada: `api` + `scraper` + `flaresolverr`). El `scraper` i `flaresolverr` **no són a
+  `app-net`** ni publiquen ports, així que el proxy invers no els pot veure. `price-net`
+  no és `internal: true` perquè `flaresolverr` necessita sortir a Internet per resoldre
+  el repte de PriceCharting; la privadesa ve donada per no publicar ports ni compartir
+  xarxa amb el proxy. Si el teu proxy invers fa servir una xarxa externa (p. ex. `npm`),
+  posa-hi només `api` i `web`, i crea una segona xarxa per a `api`, `scraper` i
+  `flaresolverr`.
 - **Primer arrencada**: l'entrypoint de l'API descarrega `Metadata.zip` (~107 MB) i
   importa el catàleg LaunchBox dins el volum (~1–2 min). És best-effort: si falla,
   l'API arrenca igualment. Posa `LAUNCHBOX_AUTO_SYNC=0` per saltar-ho; per refrescar el
