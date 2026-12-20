@@ -69,6 +69,7 @@ async function shutdown(signal: string) {
   if (priceRefreshTimer) clearInterval(priceRefreshTimer);
   if (priceRefreshStartupTimer) clearTimeout(priceRefreshStartupTimer);
   app.log.info({ signal }, "Tancant API");
+  await priceProvider?.close?.();
   await app.close();
   sqlite.close();
   process.exit(0);

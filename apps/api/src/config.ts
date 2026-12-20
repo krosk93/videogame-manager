@@ -67,8 +67,14 @@ export const config = {
   // Title Screen API for publisher/disc serial codes (SLES-53044…). Free, no key.
   titleScreenEnabled: bool(process.env.TITLESCREEN_ENABLED, true),
 
-  // PriceCharting API (Legendary subscription token) for approximate valuations.
+  // Approximate valuations: scraper by default, optional PriceCharting API token.
+  priceSource: (process.env.PRICE_SOURCE ?? "auto").trim().toLowerCase(),
   priceChartingToken: env("PRICECHARTING_TOKEN"),
+  priceScraperChromePath:
+    env("PRICE_SCRAPER_CHROME_PATH") ?? env("CHROME_PATH"),
+  priceScraperHeadless: bool(process.env.PRICE_SCRAPER_HEADLESS, false),
+  priceScraperTimeoutMs: Number(process.env.PRICE_SCRAPER_TIMEOUT_MS ?? 45_000),
+  priceScraperMinIntervalMs: Number(process.env.PRICE_SCRAPER_MIN_INTERVAL_MS ?? 2_500),
   priceRefreshDays: Number(process.env.PRICE_REFRESH_DAYS ?? 7),
   priceRefreshIntervalHours: Number(process.env.PRICE_REFRESH_INTERVAL_HOURS ?? 24),
 

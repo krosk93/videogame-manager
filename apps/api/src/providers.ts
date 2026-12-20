@@ -14,6 +14,10 @@ import {
   type TitleCodeProvider,
 } from "@vgm/providers";
 import { createLaunchBoxPlatformCatalog, createLaunchBoxProvider, type PlatformCatalog } from "@vgm/launchbox";
+import {
+  createPriceChartingScraperProvider,
+  findChromeExecutable,
+} from "./pricechartingScraper";
 import { config } from "./config";
 
 /**
@@ -76,10 +80,35 @@ export function buildMetadataProviders(): GameMetadataProvider[] {
   return providers;
 }
 
-/** Official PriceCharting API (optional token) for approximate game valuations. */
+/**
+ * Price provider for approximate valuations.
+ * - `auto` (default): official API if PRICECHARTING_TOKEN is set, otherwise the
+ *   free Chrome-backed PriceCharting scraper (when Chrome/Chromium is available).
+ * - `api`, `scraper`, `off`: explicit selection.
+ */
 export function buildPriceProvider(): GamePriceProvider | undefined {
-  if (!config.priceChartingToken) return undefined;
-  return createPriceChartingProvider({ token: config.priceChartingToken });
+  const source = config.priceSource || "auto";
+  if (source === "off") return undefined;
+
+  const useApi =
+    source === "api" || (source === "auto" && Boolean(config.priceChartingToken));
+  if (useApi) {
+    if (!config.priceChartingToken) return undefined;
+    return createPriceChartingProvider({ token: config.priceChartingToken });
+  }
+
+  if (source === "scraper" || source === "auto") {
+    const chromePath = findChromeExecutable(config.priceScraperChromePath);
+    if (!chromePath) return undefined;
+    return createPriceChartingScraperProvider({
+      chromePath,
+      headless: config.priceScraperHeadless,
+      timeoutMs: config.priceScraperTimeoutMs,
+      minIntervalMs: config.priceScraperMinIntervalMs,
+    });
+  }
+
+  return undefined;
 }
 
 /** LaunchBox distinct-title totals per canonical platform (for coverage). */

@@ -88,14 +88,21 @@ function consoleMatchesPlatform(consoleName: string, platform: string): boolean 
   return looseKey(consoleInfo.base) === looseKey(target);
 }
 
-function candidateScore(
-  candidate: PriceChartingProductSummary,
+export interface PriceChartingMatchCandidate {
+  id?: string;
+  productName?: string;
+  consoleName?: string;
+}
+
+/** Scores a PriceCharting candidate against a game/platform/region lookup. */
+export function scorePriceChartingCandidate(
+  candidate: PriceChartingMatchCandidate,
   input: GamePriceLookupInput,
 ): number | null {
-  if (!candidate.id || !candidate["product-name"] || !candidate["console-name"]) return null;
-  if (!consoleMatchesPlatform(candidate["console-name"], input.platform)) return null;
+  if (!candidate.id || !candidate.productName || !candidate.consoleName) return null;
+  if (!consoleMatchesPlatform(candidate.consoleName, input.platform)) return null;
 
-  const candidateTitle = normalizeTitle(candidate["product-name"]);
+  const candidateTitle = normalizeTitle(candidate.productName);
   const targetTitle = normalizeTitle(input.title);
   if (!candidateTitle || !targetTitle) return null;
 
@@ -109,7 +116,7 @@ function candidateScore(
   if (titleScore === 0) return null;
 
   const preference = regionPreference(input.region);
-  const { prefix } = consoleBaseAndPrefix(candidate["console-name"]);
+  const { prefix } = consoleBaseAndPrefix(candidate.consoleName);
   let regionScore = 0;
   if (preference === "PAL") regionScore = prefix === "PAL" ? 2 : 0;
   else if (preference === "JP") regionScore = prefix === "JP" ? 2 : 0;
@@ -117,6 +124,20 @@ function candidateScore(
   else regionScore = prefix === "" ? 1 : 0;
 
   return titleScore * 10 + regionScore;
+}
+
+function candidateScore(
+  candidate: PriceChartingProductSummary,
+  input: GamePriceLookupInput,
+): number | null {
+  return scorePriceChartingCandidate(
+    {
+      id: candidate.id ? String(candidate.id) : undefined,
+      productName: candidate["product-name"],
+      consoleName: candidate["console-name"],
+    },
+    input,
+  );
 }
 
 /**

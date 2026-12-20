@@ -84,8 +84,8 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
         <div>
           <p className="eyebrow">Valoració aproximada</p>
           <p className="valuation-note">
-            Font de preus no configurada. Cal el token de PriceCharting
-            (<span className="mono">PRICECHARTING_TOKEN</span>).
+            Font de preus no configurada. Cal Chrome/Chromium per al scraper de
+            PriceCharting o un token (<span className="mono">PRICECHARTING_TOKEN</span>).
           </p>
         </div>
       </section>

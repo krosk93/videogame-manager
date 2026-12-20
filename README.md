@@ -223,35 +223,56 @@ Investigació de fonts (desembre 2026):
 
 - **PriceCharting** és la referència de preus de videojocs físics. La seva **API oficial**
   requereix subscripció *Legendary* (~49 $/mes), token de 40 caràcters, límit de **1
-  petició/segon** i retorna preus actuals (no historial): `loose-price`, `cib-price` i
-  `new-price` en centaus de **USD**, a més de cerca `/api/products?q=…` i fitxa
-  `/api/product?id=…` o `?upc=…` (https://www.pricecharting.com/api-documentation).
-- La web de PriceCharting està darrere de Cloudflare (403 als scraper); no és fiable
-  fer scraping. Altres vies (eBay Marketplace Insights, APIs agregadores tipus Apify o
-  serveis de tercers) són de pagament/limitades o no ofereixen preus de cartutxos i
-  discos; Steam/CheapShark només cobreixen preus digitals. Per això s'integra l'API
-  oficial com a proveïdor opcional.
+  petició/segon** i retorna preus actuals (no historial) en centaus de **USD**:
+  `loose-price`, `cib-price` i `new-price`.
+- La web està darrere de Cloudflare: un `curl` o Chrome headless reben `403` / repte
+  «Just a moment». El projecte comunitari
+  [markfoster314/Pricecharting-Scraper](https://github.com/markfoster314/Pricecharting-Scraper)
+  ho resol amb **Selenium + Chrome real** (finestra no-headless) scrapejant les taules de
+  `/console/...`. Altres vies (eBay Marketplace Insights, APIs agregadores) són de
+  pagament o no cobreixen jocs físics.
+- S'ha implementat un scraper equivalent **sense dependències externes**: Node llança un
+  Chrome/Chromium real posicionat fora de pantalla (amb `xvfb-run` en Linux sense
+  display), es connecta pel **Chrome DevTools Protocol** amb el `WebSocket` natiu de
+  Node 22 i llegeix directament la taula de resultats de
+  `/search-products?q=<títol>+<plataforma>&type=prices`, que ja inclou títol, consola i
+  preus loose/CIB/new. Reutilitza el navegador durant la tanda, tanca'l al cap de 2 min
+  d'inactivitat i espera 2,5 s entre cerques. A la imatge Docker de l'API s'inclouen
+  `chromium`, `xvfb` i `xauth`.
 
 Com funciona a GameShelf:
 
-- **Només jocs físics**: els digitals no entren al càlcul. Per a cada joc es busca una
-  coincidència per UPC (si hi ha producte/GTIN) o per títol + plataforma + regió
-  (`PAL`/`JP`/`US`), prioritzant la variant regional de PriceCharting.
+- **Proveïdor** (`PRICE_SOURCE=auto` per defecte): si hi ha `PRICECHARTING_TOKEN` usa
+  l'API oficial; si no, usa el **scraper gratuït** sempre que trobi Chrome/Chromium.
+  Valors: `auto | scraper | api | off`.
+- **Només jocs físics**: els digitals no entren al càlcul. Cada joc es busca per títol +
+  plataforma + regió (`PAL`/`JP`/`US`), prioritzant la variant regional de PriceCharting
+  (`PAL Playstation 5`, etc.).
 - **Aproximació per condició**: `Nou` → `new-price`; `Com nou`/`Molt bo`/`Bo` o sense
   condició → `cib-price`; `Acceptable` → `loose-price`, amb fallback a les altres
   tarifes. Els imports es mostren en **USD** tal com els retorna PriceCharting.
 - **Cache i refresc setmanal**: taula `price_quotes` (única per joc + plataforma + regió
   PAL/JP/US, amb `loose/cib/new`, `fetched_at`, `expires_at` a 7 dies). Els no trobats
   també es cachegen 7 dies; els errors del proveïdor no sobreescriuen la cotització
-  anterior i fan backoff. Un worker en segon pla respecta 1 req/segon, posa en cua les
-  cotitzacions noves/caducades i el servidor comprova periòdicament (24 h per defecte)
-  les que tenen més de 7 dies, a més d'una passada al cap de 5 s d'arrencar.
+  anterior i fan backoff. Un worker en segon pla posa en cua les cotitzacions
+  noves/caducades i el servidor comprova periòdicament (24 h per defecte) les que tenen
+  més de 7 dies, a més d'una passada al cap de 5 s d'arrencar.
 - **API**: `GET /library/valuation` i `GET /public/libraries/:slug/valuation` retornen
   `{ configured, source, currency, totalCents, totalPhysicalItems, valuedItems,
-  unvaluedItems, pendingItems, updatedAt }`. Sense `PRICECHARTING_TOKEN` retornen
+  unvaluedItems, pendingItems, updatedAt }`. Sense token ni Chrome, retornen
   `configured: false`; la web privada ho indica i la pública no mostra la targeta.
 - **Web**: targeta **Valoració aproximada** a biblioteca privada i pública, amb total,
   jocs valorats/pendents i data d'actualització; fa polling mentre `pendingItems > 0`.
+
+Limitacions del scraper: depèn de les classes HTML de PriceCharting (`td.title`,
+`td.console`, `td.used_price`, `td.cib_price`, `td.new_price`); si la web canvia el
+layout caldrà ajustar-les. Cal Chrome/Chromium instal·lat (al Mac local s'auto-detecta;
+Docker ja el porta). El primer accés pot trigar ~5-10 s mentre Cloudflare valida el
+navegador; la resta de cerques de la tanda són més ràpides. En proves amb Docker Desktop
++ Xvfb, Cloudflare no ha resolt el repte (es queda a «Just a moment»); en aquest entorn
+cal executar l'API amb Chrome real al amfitrió o configurar `PRICECHARTING_TOKEN`. Respecta
+els termes d'ús de PriceCharting i fes-ne un ús personal/raonable (una cerca per joc i
+refresc setmanal).
 
 ## Estructura
 
@@ -262,6 +283,7 @@ apps/
     src/auth.ts        scrypt + cookie HttpOnly; hash SHA-256 del token a la BD
     src/catalog.ts     Lookup cache-first, single-flight, alta manual
     src/pricing.ts     Cotitzacions cachejades 7 dies, cua rate-limited i valoració
+    src/pricechartingScraper.ts  Scraper gratuït via Chrome CDP (sense API token)
     src/config.ts      Configuració i càrrega opcional de .env
   web/                 React + Vite
     src/components/    AuthScreen, Dashboard, AddGame, Scanner, Library
@@ -303,7 +325,12 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 | `NEGATIVE_CACHE_TTL_DAYS` | `7` | TTL dels `not_found` |
 | `UPCITEMDB_ENABLED` | `1` | `0` per desactivar el proveïdor extern |
 | `TITLESCREEN_ENABLED` | `1` | `0` per desactivar la resolució de codis de títol amb Title Screen |
-| `PRICECHARTING_TOKEN` | buit | Token de l'API de PriceCharting (subscripció Legendary). Sense token, la valoració queda desactivada |
+| `PRICE_SOURCE` | `auto` | `auto` (API si hi ha token, si no scraper) \| `scraper` \| `api` \| `off` |
+| `PRICECHARTING_TOKEN` | buit | Opcional: token de l'API oficial de PriceCharting; no cal per al scraper |
+| `PRICE_SCRAPER_CHROME_PATH` | auto | Ruta a Chrome/Chromium (`CHROME_PATH` també s'accepta) |
+| `PRICE_SCRAPER_HEADLESS` | `0` | `1` per headless (Cloudflare sovint el bloqueja); `0` = Chrome real fora de pantalla |
+| `PRICE_SCRAPER_TIMEOUT_MS` | `45000` | Temps màxim d'espera del repte Cloudflare/càrrega |
+| `PRICE_SCRAPER_MIN_INTERVAL_MS` | `2500` | Pausa mínima entre cerques |
 | `PRICE_REFRESH_DAYS` | `7` | Caducitat de les cotitzacions (refresc setmanal) |
 | `PRICE_REFRESH_INTERVAL_HOURS` | `24` | Cada quant es comprova si hi ha cotitzacions caducades (el refresc real és setmanal per TTL) |
 | `BARCODE_REPORT_API_KEY` | — | Barcode Report v2 (opcional; 100 lookups/mes gratis) |
@@ -437,19 +464,20 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 - `packages/launchbox`: 5 tests (importació XML→SQLite, noms alternatius, preferència de
   plataforma, Stripping d'edició, cerca parcial per prefix/subcadena, tria de portada per
   regió, DB absent i recompte de títols per plataforma canònica).
-- `apps/api`: 36 tests (31 d'integració + 5 de preus): auth amb cookie HttpOnly i rebuig de Bearer/query
+- `apps/api`: 38 tests (31 d'integració + 5 de preus + 2 del parser del scraper): auth amb cookie HttpOnly i rebuig de Bearer/query
   token, multi-usuari, cache-first, cache negativa, alta manual, prioritat LaunchBox →
   IGDB, fallback IGDB, IGDB caigut, cerca IGDB, cerca per nom amb prioritat/fallback,
   alta per metadata a biblioteca i desitjos, edició de títol amb recerca de metadata
   LaunchBox/IGDB/Cap, lookup/cache/cerca/alta de codis de títol (SLES-53044) i alta
   manual de serials, normalització de plataformes i migració de valors antics, regió dels
   jocs físics (alta, edició i rebuig en digital), `platformTotals` de LaunchBox,
-  valoració amb cache TTL de 7 dies/refresc/not-found/fallades, desitjos
-  agrupats/moguts/duplicats/convertits, compartició pública i privadesa).
+  valoració amb cache TTL de 7 dies/refresc/not-found/fallades, parser de preus del
+  scraper, desitjos agrupats/moguts/duplicats/convertits, compartició pública i privadesa).
 - Verificat manualment: `pnpm launchbox:sync` (194.147 jocs / 72.542 àlies / 376.591
   portades), consultes reals de LaunchBox per als 5 codis seed, portades 200 al CDN,
   lookup de `5030917245886` amb enriquiment LaunchBox, i flux real de desitjos +
-  biblioteca pública via `pnpm dev` (incloent `/u/:slug`).
+  biblioteca pública via `pnpm dev` (incloent `/u/:slug`). Scraper PriceCharting provat
+  en directe amb Chrome real: Forspoken PS5 PAL, Tekken 5 PS2 PAL i Gran Turismo PS PAL.
 
 ## Docker i producció
 

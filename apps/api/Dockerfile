@@ -43,6 +43,11 @@ ENV NODE_ENV=production \
     LAUNCHBOX_ZIP=/data/launchbox/Metadata.zip \
     LAUNCHBOX_AUTO_SYNC=1
 
+# Chromium + Xvfb allow the free PriceCharting scraper (Cloudflare blocks headless).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends chromium xvfb xauth fonts-liberation ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY --from=build --chown=node:node /app /app

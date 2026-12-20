@@ -80,4 +80,5 @@ export interface GamePriceQuote {
 export interface GamePriceProvider {
   name: string;
   lookup(input: GamePriceLookupInput): Promise<GamePriceQuote | null>;
+  close?(): Promise<void>;
 }
