@@ -708,9 +708,13 @@ export function createPricingService(options: PricingServiceOptions) {
     };
   }
 
-  function getValuationForUser(userId: string): ValuationSummary {
+  function computeValuation(userId: string): {
+    summary: ValuationSummary;
+    itemValues: Record<string, number>;
+  } {
     const rows = db
       .select({
+        itemId: libraryItems.id,
         gameId: libraryItems.gameId,
         launchboxId: games.launchboxId,
         gameName: games.name,
@@ -725,14 +729,17 @@ export function createPricingService(options: PricingServiceOptions) {
     const entries = db.select().from(priceEntries).all();
     if (entries.length === 0) {
       return {
-        configured: false,
-        source: null,
-        currency: USD_CURRENCY,
-        totalCents: 0,
-        totalPhysicalItems: rows.length,
-        valuedItems: 0,
-        unvaluedItems: rows.length,
-        updatedAt: null,
+        summary: {
+          configured: false,
+          source: null,
+          currency: USD_CURRENCY,
+          totalCents: 0,
+          totalPhysicalItems: rows.length,
+          valuedItems: 0,
+          unvaluedItems: rows.length,
+          updatedAt: null,
+        },
+        itemValues: {},
       };
     }
 
@@ -752,6 +759,7 @@ export function createPricingService(options: PricingServiceOptions) {
     }
 
     const index = buildPriceIndex(entries);
+    const itemValues: Record<string, number> = {};
     let totalCents = 0;
     let valuedItems = 0;
     let unvaluedItems = 0;
@@ -781,6 +789,7 @@ export function createPricingService(options: PricingServiceOptions) {
       if (estimate !== null) {
         totalCents += estimate;
         valuedItems += 1;
+        itemValues[row.itemId] = estimate;
       } else {
         unvaluedItems += 1;
       }
@@ -791,19 +800,31 @@ export function createPricingService(options: PricingServiceOptions) {
       latestValue(entries.map((entry) => entry.importedAt));
 
     return {
-      configured: true,
-      source: "csv",
-      currency: USD_CURRENCY,
-      totalCents,
-      totalPhysicalItems: rows.length,
-      valuedItems,
-      unvaluedItems,
-      updatedAt,
+      summary: {
+        configured: true,
+        source: "csv",
+        currency: USD_CURRENCY,
+        totalCents,
+        totalPhysicalItems: rows.length,
+        valuedItems,
+        unvaluedItems,
+        updatedAt,
+      },
+      itemValues,
     };
+  }
+
+  function getValuationForUser(userId: string): ValuationSummary {
+    return computeValuation(userId).summary;
+  }
+
+  function getItemValuations(userId: string): Record<string, number> {
+    return computeValuation(userId).itemValues;
   }
 
   return {
     getValuationForUser,
+    getItemValuations,
     getSummary,
     importCsv,
     clearPrices,

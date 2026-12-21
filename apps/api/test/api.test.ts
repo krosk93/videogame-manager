@@ -1773,6 +1773,26 @@ describe("API", () => {
           updatedAt: "2026-04-14",
         });
 
+        const libraryWithValues = await local.app.inject({
+          method: "GET",
+          url: "/library",
+          headers: auth(alice.token),
+        });
+        expect(libraryWithValues.statusCode).toBe(200);
+        const itemValues = Object.fromEntries(
+          libraryWithValues
+            .json()
+            .items.map((item: { game: { name: string }; estimatedValueCents: unknown }) => [
+              item.game.name,
+              item.estimatedValueCents,
+            ]),
+        );
+        expect(itemValues).toEqual({
+          Forspoken: 741,
+          "Super Mario Bros.": 12050,
+          "Forspoken Digital": null,
+        });
+
         const share = await local.app.inject({
           method: "PUT",
           url: "/share",
@@ -1791,6 +1811,27 @@ describe("API", () => {
           totalCents: 741 + 12050,
           valuedItems: 2,
           totalPhysicalItems: 2,
+        });
+        const publicLibrary = await local.app.inject({
+          method: "GET",
+          url: "/public/libraries/valuation-games",
+        });
+        expect(publicLibrary.statusCode).toBe(200);
+        expect(
+          Object.fromEntries(
+            publicLibrary
+              .json()
+              .items.map(
+                (item: { game: { name: string }; estimatedValueCents: unknown }) => [
+                  item.game.name,
+                  item.estimatedValueCents,
+                ],
+              ),
+          ),
+        ).toEqual({
+          Forspoken: 741,
+          "Super Mario Bros.": 12050,
+          "Forspoken Digital": null,
         });
         const unknown = await local.app.inject({
           method: "GET",

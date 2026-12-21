@@ -463,6 +463,7 @@ export const en: Record<string, string> = {
     "No price file has been loaded yet. An admin can upload a price CSV from the admin panel.",
   " · {count} sense preu al CSV": " · {count} without price in CSV",
   "Valoració aproximada de la biblioteca": "Approximate library valuation",
+  "Valor estimat": "Estimated value",
   "{valued} de {total} jocs físics valorats": "{valued} of {total} physical games valued",
   "Preus CSV · {currency}": "CSV prices · {currency}",
   "Preus del {date}": "Prices from {date}",

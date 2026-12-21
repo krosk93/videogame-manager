@@ -25,7 +25,7 @@ interface Props {
 }
 
 export function Library({ items, platformTotals, loading, error, onDelete, onUpdated }: Props) {
-  const { t } = useI18n();
+  const { t, formatMoney } = useI18n();
   const [filter, setFilter] = useState("");
   const [platformFilter, setPlatformFilter] = useState("all");
   const [sortBy, setSortBy] = useState<LibrarySortKey>("name");
@@ -321,6 +321,13 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
                       {t("Sense codi de barres (afegit per nom o manualment)")}
                     </p>
                   )}
+
+                  {item.estimatedValueCents !== null ? (
+                    <p className="value-line">
+                      <span>{t("Valor estimat")}</span>
+                      <strong>{formatMoney(item.estimatedValueCents)}</strong>
+                    </p>
+                  ) : null}
 
                   {item.notes ? <p className="notes">{item.notes}</p> : null}
                 </div>

@@ -312,8 +312,11 @@ function groupWishlistItems(items: WishlistDto[]) {
 }
 
 /** Public projection: no notes, acquisition data or private account fields. */
-function publicItemDto(row: { item: LibraryItemRow; game: GameRow; product: ProductRow | null }) {
-  const dto = itemDto(row);
+function publicItemDto(
+  row: { item: LibraryItemRow; game: GameRow; product: ProductRow | null },
+  estimatedValueCents: number | null = null,
+) {
+  const dto = itemDto(row, estimatedValueCents);
   return {
     id: dto.id,
     platform: dto.platform,
@@ -322,6 +325,7 @@ function publicItemDto(row: { item: LibraryItemRow; game: GameRow; product: Prod
     region: dto.region,
     condition: dto.condition,
     createdAt: dto.createdAt,
+    estimatedValueCents: dto.estimatedValueCents,
     game: dto.game,
     product: dto.product
       ? {
@@ -350,7 +354,10 @@ function slugifyName(name: string): string {
   return base.length >= 2 ? base : "user";
 }
 
-function itemDto(row: { item: LibraryItemRow; game: GameRow; product: ProductRow | null }) {
+function itemDto(
+  row: { item: LibraryItemRow; game: GameRow; product: ProductRow | null },
+  estimatedValueCents: number | null = null,
+) {
   const { item, game, product } = row;
   return {
     id: item.id,
@@ -363,6 +370,7 @@ function itemDto(row: { item: LibraryItemRow; game: GameRow; product: ProductRow
     acquiredAt: item.acquiredAt,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
+    estimatedValueCents,
     game: gameDto(game),
     product: product ? productDto(product) : null,
   };
@@ -406,6 +414,14 @@ export function buildApp(options: BuildAppOptions) {
   }
 
   const pricing = createPricingService({ db, search });
+
+  function itemDtoForUser(
+    userId: string,
+    row: { item: LibraryItemRow; game: GameRow; product: ProductRow | null },
+  ) {
+    const values = pricing.getItemValuations(userId);
+    return itemDto(row, values[row.item.id] ?? null);
+  }
 
   function getRegistrationMode(): RegistrationMode {
     const row = db
@@ -1123,7 +1139,11 @@ export function buildApp(options: BuildAppOptions) {
       .orderBy(desc(libraryItems.createdAt))
       .all();
 
-    return { items: rows.map(itemDto), platformTotals: readPlatformTotals() };
+    const values = pricing.getItemValuations(request.user!.id);
+    return {
+      items: rows.map((row) => itemDto(row, values[row.item.id] ?? null)),
+      platformTotals: readPlatformTotals(),
+    };
   });
 
   app.get("/library/valuation", { preHandler: requireUser }, async (request) => {
@@ -1193,9 +1213,13 @@ export function buildApp(options: BuildAppOptions) {
           updatedAt: nowIso,
         };
         db.insert(libraryItems).values(titleItem).run();
-        return reply
-          .code(201)
-          .send({ item: itemDto({ item: titleItem, game: tc.game, product: null }) });
+        return reply.code(201).send({
+          item: itemDtoForUser(request.user!.id, {
+            item: titleItem,
+            game: tc.game,
+            product: null,
+          }),
+        });
       }
 
       let outcome: LookupOutcome;
@@ -1239,7 +1263,11 @@ export function buildApp(options: BuildAppOptions) {
       db.insert(libraryItems).values(item).run();
 
       return reply.code(201).send({
-        item: itemDto({ item, game: outcome.game, product: outcome.product }),
+        item: itemDtoForUser(request.user!.id, {
+          item,
+          game: outcome.game,
+          product: outcome.product,
+        }),
       });
     },
   );
@@ -1306,7 +1334,11 @@ export function buildApp(options: BuildAppOptions) {
       db.insert(libraryItems).values(item).run();
 
       return reply.code(201).send({
-        item: itemDto({ item, game: manual.game, product: manual.product }),
+        item: itemDtoForUser(request.user!.id, {
+          item,
+          game: manual.game,
+          product: manual.product,
+        }),
       });
     },
   );
@@ -1375,7 +1407,9 @@ export function buildApp(options: BuildAppOptions) {
         updatedAt: nowIso,
       };
       db.insert(libraryItems).values(item).run();
-      return reply.code(201).send({ item: itemDto({ item, game, product: null }) });
+      return reply.code(201).send({
+        item: itemDtoForUser(request.user!.id, { item, game, product: null }),
+      });
     },
   );
 
@@ -1480,7 +1514,7 @@ export function buildApp(options: BuildAppOptions) {
       }
 
       const updated = loadLibraryItem(request.user!.id, existing.id);
-      return { item: updated ? itemDto(updated) : null };
+      return { item: updated ? itemDtoForUser(request.user!.id, updated) : null };
     },
   );
 
@@ -1811,7 +1845,11 @@ export function buildApp(options: BuildAppOptions) {
       db.delete(wishlistItems).where(eq(wishlistItems.id, existing.item.id)).run();
 
       return reply.code(201).send({
-        item: itemDto({ item, game: existing.game, product: existing.product }),
+        item: itemDtoForUser(request.user!.id, {
+          item,
+          game: existing.game,
+          product: existing.product,
+        }),
       });
     },
   );
@@ -1907,10 +1945,11 @@ export function buildApp(options: BuildAppOptions) {
         .orderBy(desc(libraryItems.createdAt))
         .all();
 
+      const values = pricing.getItemValuations(owner.id);
       return {
         owner: { name: owner.name },
         slug: owner.shareSlug,
-        items: rows.map(publicItemDto),
+        items: rows.map((row) => publicItemDto(row, values[row.item.id] ?? null)),
         platformTotals: readPlatformTotals(),
       };
     },

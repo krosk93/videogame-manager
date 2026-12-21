@@ -993,6 +993,28 @@ select.input {
   word-break: break-word;
 }
 
+.value-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid rgba(49, 208, 170, 0.3);
+  border-radius: 9px;
+  background: rgba(49, 208, 170, 0.09);
+  color: #a8f3df;
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+
+.value-line strong {
+  font-size: 0.83rem;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .notes {
   margin: 0;
   padding: 6px 8px;

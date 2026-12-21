@@ -408,6 +408,7 @@ export const es: Record<string, string> = {
   "Encara no s'ha carregat cap fitxer de preus. Un administrador pot pujar un CSV de preus des del panell d'administració.": "Todavía no se ha cargado ningún archivo de precios. Un administrador puede subir un CSV de precios desde el panel de administración.",
   " · {count} sense preu al CSV": " · {count} sin precio en el CSV",
   "Valoració aproximada de la biblioteca": "Valoración aproximada de la biblioteca",
+  "Valor estimat": "Valor estimado",
   "{valued} de {total} jocs físics valorats": "{valued} de {total} juegos físicos valorados",
   "Preus CSV · {currency}": "Precios CSV · {currency}",
   "Preus del {date}": "Precios del {date}",

@@ -53,6 +53,7 @@ export interface LibraryItem {
   acquiredAt: string | null;
   createdAt: string;
   updatedAt: string;
+  estimatedValueCents: number | null;
   game: Game;
   product: Product | null;
 }
@@ -178,6 +179,7 @@ export interface PublicLibraryItem {
   region: string | null;
   condition: string | null;
   createdAt: string;
+  estimatedValueCents: number | null;
   game: Game;
   product: PublicProduct | null;
 }

@@ -16,7 +16,7 @@ import { ValuationCard } from "./ValuationCard";
 import { VirtualGrid } from "./VirtualGrid";
 
 function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) {
-  const { t } = useI18n();
+  const { t, formatMoney } = useI18n();
   const meta = metadataSourceInfo(item.game.metadataSource, t);
   return (
     <article className="game-card">
@@ -61,6 +61,12 @@ function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) 
             {[item.product.edition, item.game.releaseDate?.slice(0, 4)]
               .filter(Boolean)
               .join(" · ") || t("Release")}
+          </p>
+        ) : null}
+        {item.estimatedValueCents !== null ? (
+          <p className="value-line">
+            <span>{t("Valor estimat")}</span>
+            <strong>{formatMoney(item.estimatedValueCents)}</strong>
           </p>
         ) : null}
       </div>
