@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type ShareSettings } from "../api";
+import { useI18n } from "../i18n";
 
 export function SharePanel() {
+  const { t } = useI18n();
   const [settings, setSettings] = useState<ShareSettings | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [slug, setSlug] = useState("");
@@ -22,7 +24,9 @@ export function SharePanel() {
         setSlug(res.slug ?? "");
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "No s'ha pogut carregar la configuració");
+          setError(
+            err instanceof Error ? err.message : t("No s'ha pogut carregar la configuració"),
+          );
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -55,7 +59,7 @@ export function SharePanel() {
       setSlug(res.slug ?? "");
       setSaved(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No s'ha pogut desar la configuració");
+      setError(err instanceof Error ? err.message : t("No s'ha pogut desar la configuració"));
     } finally {
       setSaving(false);
     }
@@ -71,7 +75,7 @@ export function SharePanel() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2200);
     } catch {
-      setError("No s'ha pogut copiar l'enllaç al porta-retalls");
+      setError(t("No s'ha pogut copiar l'enllaç al porta-retalls"));
     }
   }
 
@@ -79,12 +83,12 @@ export function SharePanel() {
     <section className="panel share-panel" aria-labelledby="share-title">
       <div className="panel-head">
         <div className="panel-copy">
-          <p className="eyebrow">Compartir</p>
+          <p className="eyebrow">{t("Compartir")}</p>
           <h2 id="share-title" className="panel-title">
-            Biblioteca pública
+            {t("Biblioteca pública")}
           </h2>
           <p className="panel-description">
-            Tria una adreça fàcil de recordar i controla la visibilitat de la col·lecció.
+            {t("Tria una adreça fàcil de recordar i controla la visibilitat de la col·lecció.")}
           </p>
         </div>
       </div>
@@ -92,7 +96,7 @@ export function SharePanel() {
       {loading ? (
         <div className="loading-row" role="status">
           <div className="spinner" aria-hidden="true" />
-          <span>Carregant la configuració…</span>
+          <span>{t("Carregant la configuració…")}</span>
         </div>
       ) : (
         <form className="form" onSubmit={handleSubmit} aria-busy={saving}>
@@ -108,17 +112,16 @@ export function SharePanel() {
               }}
             />
             <span>
-              <strong>Fer la meva biblioteca pública</strong>
+              <strong>{t("Fer la meva biblioteca pública")}</strong>
               <small id="share-visibility-hint">
-                Qualsevol persona amb l'enllaç podrà veure els jocs que tens. Ho pots
-                desactivar quan vulguis.
+                {t("Qualsevol persona amb l'enllaç podrà veure els jocs que tens. Ho pots desactivar quan vulguis.")}
               </small>
             </span>
           </label>
 
           <div className="field">
             <label className="label" htmlFor="share-slug">
-              Adreça personalitzada
+              {t("Adreça personalitzada")}
             </label>
             <div className="slug-input">
               <span className="slug-prefix">/u/</span>
@@ -132,15 +135,14 @@ export function SharePanel() {
                   setSaved(false);
                 }}
                 aria-describedby="share-slug-hint"
-                placeholder="el-meu-slug"
+                placeholder={t("el-meu-slug")}
                 autoComplete="off"
                 spellCheck={false}
                 maxLength={40}
               />
             </div>
             <p className="hint" id="share-slug-hint">
-              De 3 a 40 caràcters: lletres minúscules, números i guions. Si el deixes buit
-              quan actives la biblioteca, se'n generarà un automàticament.
+              {t("De 3 a 40 caràcters: lletres minúscules, números i guions. Si el deixes buit quan actives la biblioteca, se'n generarà un automàticament.")}
             </p>
           </div>
 
@@ -152,30 +154,30 @@ export function SharePanel() {
 
           {saved ? (
             <div className="success-banner" role="status">
-              Configuració desada correctament.
+              {t("Configuració desada correctament.")}
             </div>
           ) : null}
 
           <div className="result-actions">
             <button type="submit" className="btn primary" disabled={saving} aria-busy={saving}>
               {saving ? <span className="button-spinner" aria-hidden="true" /> : null}
-              {saving ? "Desant…" : "Desa la configuració"}
+              {saving ? t("Desant…") : t("Desa la configuració")}
             </button>
             {enabled && slug && !publicUrl ? (
-              <span className="hint">Desa per confirmar l'enllaç públic.</span>
+              <span className="hint">{t("Desa per confirmar l'enllaç públic.")}</span>
             ) : null}
           </div>
 
           {publicUrl ? (
             <div className="share-box">
-              <p className="eyebrow">Enllaç públic actiu</p>
+              <p className="eyebrow">{t("Enllaç públic actiu")}</p>
               <div className="share-url-row">
                 <input
                   className="input mono"
                   type="text"
                   readOnly
                   value={publicUrl}
-                  aria-label="Enllaç públic de la biblioteca"
+                  aria-label={t("Enllaç públic de la biblioteca")}
                   onFocus={(event) => event.currentTarget.select()}
                 />
                 <button
@@ -183,11 +185,11 @@ export function SharePanel() {
                   className={`btn ghost ${copied ? "copied" : ""}`}
                   onClick={() => void copyLink()}
                 >
-                  {copied ? "Copiat!" : "Copiar"}
+                  {copied ? t("Copiat!") : t("Copiar")}
                 </button>
               </div>
               <span className="sr-only" role="status">
-                {copied ? "Enllaç copiat al porta-retalls." : ""}
+                {copied ? t("Enllaç copiat al porta-retalls.") : ""}
               </span>
               <div className="result-actions">
                 <a
@@ -196,22 +198,22 @@ export function SharePanel() {
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Obrir la pàgina pública
+                  {t("Obrir la pàgina pública")}
                 </a>
               </div>
             </div>
           ) : settings?.slug ? (
             <p className="hint">
-              La biblioteca no és pública en aquest moment. L'adreça <span className="mono">/u/{settings.slug}</span> donarà 404 fins que la tornis a activar.
+              {t("La biblioteca no és pública en aquest moment. L'adreça")}{" "}
+              <span className="mono">/u/{settings.slug}</span>{" "}
+              {t("donarà 404 fins que la tornis a activar.")}
             </p>
           ) : null}
 
           <div className="privacy-note">
-            <h3>Què es publica?</h3>
+            <h3>{t("Què es publica?")}</h3>
             <p>
-              Es mostren els jocs de la teva biblioteca: títol, plataforma, format
-              (físic/digital), condició, portada i gèneres. No es publiquen el correu, les
-              notes personals, les dades d'adquisició ni la llista de desitjos.
+              {t("Es mostren els jocs de la teva biblioteca: títol, plataforma, format (físic/digital), condició, portada i gèneres. No es publiquen el correu, les notes personals, les dades d'adquisició ni la llista de desitjos.")}
             </p>
           </div>
         </form>

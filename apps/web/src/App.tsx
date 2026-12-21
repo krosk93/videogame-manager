@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type User } from "./api";
+import { LanguageSwitcher, useI18n } from "./i18n";
 import { AuthScreen } from "./components/AuthScreen";
 import { Dashboard } from "./components/Dashboard";
 import { PublicLibrary } from "./components/PublicLibrary";
@@ -25,6 +26,7 @@ function readRegisterRoute(): { isRegister: boolean; inviteToken: string | null 
 }
 
 export default function App() {
+  const { t } = useI18n();
   const [publicSlug, setPublicSlug] = useState<string | null>(() => readPublicSlug());
   const [registerRoute] = useState(() => readRegisterRoute());
   const [user, setUser] = useState<User | null>(null);
@@ -67,11 +69,12 @@ export default function App() {
   if (booting) {
     return (
       <main className="boot" role="status" aria-live="polite">
+        <LanguageSwitcher floating />
         <div className="boot-logo">
           <LogoMark size={48} />
         </div>
         <div className="spinner" aria-hidden="true" />
-        <span>Carregant la biblioteca…</span>
+        <span>{t("Carregant la biblioteca…")}</span>
       </main>
     );
   }

@@ -12,6 +12,7 @@ import {
 import { initBeep, playBeep } from "../beep";
 import { CONDITIONS, PLATFORMS, REGIONS } from "../constants";
 import { coverStyle, initials } from "../format";
+import { useI18n } from "../i18n";
 import { Scanner } from "./Scanner";
 
 export type AddMode = "library" | "wishlist";
@@ -43,12 +44,12 @@ interface RapidCounts {
 
 const EMPTY_RAPID_COUNTS: RapidCounts = { pending: 0, added: 0, notFound: 0, errors: 0 };
 
-function sourceLabel(source: string): string {
-  if (source === "launchbox") return "LaunchBox offline";
+function sourceLabel(source: string, t: (key: string) => string): string {
+  if (source === "launchbox") return t("LaunchBox offline");
   if (source === "igdb") return "IGDB";
-  if (source === "title_code") return "Codi de títol";
+  if (source === "title_code") return t("Codi de títol");
   if (source === "titlescreen") return "Title Screen";
-  if (source === "game") return "Catàleg local";
+  if (source === "game") return t("Catàleg local");
   return source;
 }
 
@@ -96,6 +97,7 @@ function CameraIcon() {
 }
 
 export function AddGame({ mode = "library", onAdded }: Props) {
+  const { t } = useI18n();
   const isWishlist = mode === "wishlist";
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -153,8 +155,8 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                     ...entry,
                     status: "added" as const,
                     title: res.item.game.name,
-                    subtitle: `${res.item.platform} · ${
-                      res.item.ownership === "physical" ? "Físic" : "Digital"
+                    subtitle: `${t(res.item.platform)} · ${
+                      res.item.ownership === "physical" ? t("Físic") : t("Digital")
                     }`,
                   }
                 : entry,
@@ -171,7 +173,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
             setRapidFeed((previous) =>
               previous.map((entry) =>
                 entry.key === job.key
-                  ? { ...entry, status: "not_found", title: null, subtitle: "Codi no trobat" }
+                  ? { ...entry, status: "not_found", title: null, subtitle: t("Codi no trobat") }
                   : entry,
               ),
             );
@@ -181,7 +183,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
               notFound: previous.notFound + 1,
             }));
           } else {
-            const message = err instanceof Error ? err.message : "Error en afegir el joc";
+            const message = err instanceof Error ? err.message : t("Error en afegir el joc");
             setRapidFeed((previous) =>
               previous.map((entry) =>
                 entry.key === job.key
@@ -210,7 +212,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     rapidQueueRef.current.push(job);
     setRapidFeed((previous) =>
       [
-        { key, code, status: "pending" as const, title: null, subtitle: "Processant…" },
+        { key, code, status: "pending" as const, title: null, subtitle: t("Processant…") },
         ...previous,
       ].slice(0, 60),
     );
@@ -300,7 +302,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     event.preventDefault();
     const query = searchQuery.trim();
     if (query.length < 2) {
-      setError("Cal indicar almenys 2 caràcters per cercar.");
+      setError(t("Cal indicar almenys 2 caràcters per cercar."));
       return;
     }
     setSearching(true);
@@ -318,7 +320,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
         openManualFromName(query);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No s'ha pogut cercar el joc");
+      setError(err instanceof Error ? err.message : t("No s'ha pogut cercar el joc"));
     } finally {
       setSearching(false);
     }
@@ -384,7 +386,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
       }
       reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No s'ha pogut afegir el joc");
+      setError(err instanceof Error ? err.message : t("No s'ha pogut afegir el joc"));
     } finally {
       setBusy(false);
     }
@@ -393,7 +395,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
   async function runLookup(raw: string) {
     const value = raw.trim();
     if (!value) {
-      setError("Introdueix un codi EAN/UPC o escaneja'l.");
+      setError(t("Introdueix un codi EAN/UPC o escaneja'l."));
       return;
     }
     setBusy(true);
@@ -422,7 +424,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
         setManualOrigin("code");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No s'ha pogut consultar el codi");
+      setError(err instanceof Error ? err.message : t("No s'ha pogut consultar el codi"));
     } finally {
       setBusy(false);
     }
@@ -459,7 +461,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
       }
       reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No s'ha pogut afegir el joc");
+      setError(err instanceof Error ? err.message : t("No s'ha pogut afegir el joc"));
     } finally {
       setBusy(false);
     }
@@ -469,7 +471,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     event.preventDefault();
     if (!manual) return;
     if (!manual.title.trim()) {
-      setError("Cal indicar un títol per afegir-lo manualment.");
+      setError(t("Cal indicar un títol per afegir-lo manualment."));
       return;
     }
     setBusy(true);
@@ -498,7 +500,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
       }
       reset();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No s'ha pogut afegir el joc");
+      setError(err instanceof Error ? err.message : t("No s'ha pogut afegir el joc"));
     } finally {
       setBusy(false);
     }
@@ -512,24 +514,24 @@ export function AddGame({ mode = "library", onAdded }: Props) {
     >
       <div className="panel-head">
         <div className="panel-copy">
-          <p className="eyebrow">{isWishlist ? "Desitjos" : "Afegir"}</p>
+          <p className="eyebrow">{isWishlist ? t("Desitjos") : t("Afegir")}</p>
           <h2 id="add-title" className="panel-title">
-            {isWishlist ? "Afegir a desitjos" : "Afegir un joc"}
+            {isWishlist ? t("Afegir a desitjos") : t("Afegir un joc")}
           </h2>
           <p className="panel-description">
-            Busca per codi o per nom i revisa les dades abans de desar.
+            {t("Busca per codi o per nom i revisa les dades abans de desar.")}
           </p>
         </div>
       </div>
 
-      <div className="segmented entry-switch" role="group" aria-label="Mètode d'alta">
+      <div className="segmented entry-switch" role="group" aria-label={t("Mètode d'alta")}>
         <button
           type="button"
           aria-pressed={entryMode === "code"}
           className={`segment ${entryMode === "code" ? "active" : ""}`}
           onClick={() => changeEntryMode("code")}
         >
-          Codi de barres
+          {t("Codi de barres")}
         </button>
         <button
           type="button"
@@ -537,7 +539,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           className={`segment ${entryMode === "name" ? "active" : ""}`}
           onClick={() => changeEntryMode("name")}
         >
-          Per nom
+          {t("Per nom")}
         </button>
       </div>
 
@@ -546,7 +548,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           <form className="lookup-form" onSubmit={handleLookupSubmit}>
             <div className="field">
               <label className="label" htmlFor={`barcode-input-${mode}`}>
-                EAN / UPC / codi de títol
+                {t("EAN / UPC / codi de títol")}
               </label>
               <div className="lookup-row">
                 <input
@@ -555,7 +557,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                   autoComplete="off"
                   autoCapitalize="characters"
                   spellCheck={false}
-                  placeholder="Ex. 5021290092723 o SLES-53044"
+                  placeholder={t("Ex. 5021290092723 o SLES-53044")}
                   value={code}
                   onChange={(event) => setCode(event.target.value)}
                   disabled={busy || scanning}
@@ -570,20 +572,20 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                   aria-controls={`scanner-${mode}`}
                 >
                   <CameraIcon />
-                  {scanning ? "Tancar" : "Escanejar"}
+                  {scanning ? t("Tancar") : t("Escanejar")}
                 </button>
                 <button
                   type="submit"
                   className="btn primary"
                   disabled={busy || scanning || !code.trim()}
                 >
-                  {busy && !preview && !manual ? "Buscant…" : "Buscar"}
+                  {busy && !preview && !manual ? t("Buscant…") : t("Buscar")}
                 </button>
               </div>
               <p className="hint">
-                Accepta EAN-13, UPC-A, EAN-8, GTIN-14 o codis de títol com SLES-53044 /
-                SLUS-20872. Primer es consulta el catàleg local compartit; només si no hi
-                és es crida al proveïdor extern.
+                {t(
+                  "Accepta EAN-13, UPC-A, EAN-8, GTIN-14 o codis de títol com SLES-53044 / SLUS-20872. Primer es consulta el catàleg local compartit; només si no hi és es crida al proveïdor extern.",
+                )}
               </p>
               <div className="scan-options">
                 <label className="check-inline">
@@ -593,11 +595,11 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                     onChange={(event) => handleRapidModeChange(event.target.checked)}
                     disabled={busy}
                   />
-                  <span>Escaneig ràpid (afegeix sol i continua amb el següent)</span>
+                  <span>{t("Escaneig ràpid (afegeix sol i continua amb el següent)")}</span>
                 </label>
                 {rapidMode ? (
                   <label className="scan-format" htmlFor={`rapid-ownership-${mode}`}>
-                    <span className="label">Format</span>
+                    <span className="label">{t("Format")}</span>
                     <select
                       id={`rapid-ownership-${mode}`}
                       className="input compact"
@@ -607,8 +609,8 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                       }
                       disabled={busy}
                     >
-                      <option value="physical">Físic</option>
-                      <option value="digital">Digital</option>
+                      <option value="physical">{t("Físic")}</option>
+                      <option value="digital">{t("Digital")}</option>
                     </select>
                   </label>
                 ) : null}
@@ -636,14 +638,16 @@ export function AddGame({ mode = "library", onAdded }: Props) {
             <div className="scan-session" aria-live="polite">
               <div className="scan-session-head">
                 <div>
-                  <p className="eyebrow">Escaneig ràpid</p>
+                  <p className="eyebrow">{t("Escaneig ràpid")}</p>
                   <strong>
-                    {rapidCounts.added} {rapidCounts.added === 1 ? "afegit" : "afegits"}
+                    {rapidCounts.added} {rapidCounts.added === 1 ? t("afegit") : t("afegits")}
                   </strong>
                   <span className="scan-session-counts">
-                    {rapidCounts.pending > 0 ? ` · ${rapidCounts.pending} pendents` : ""}
-                    {rapidCounts.notFound > 0 ? ` · ${rapidCounts.notFound} no trobats` : ""}
-                    {rapidCounts.errors > 0 ? ` · ${rapidCounts.errors} errors` : ""}
+                    {rapidCounts.pending > 0 ? ` · ${rapidCounts.pending} ${t("pendents")}` : ""}
+                    {rapidCounts.notFound > 0
+                      ? ` · ${rapidCounts.notFound} ${t("no trobats")}`
+                      : ""}
+                    {rapidCounts.errors > 0 ? ` · ${rapidCounts.errors} ${t("errors")}` : ""}
                   </span>
                 </div>
                 {!scanning && rapidCounts.pending === 0 && !rapidProcessing ? (
@@ -652,14 +656,15 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                     className="btn ghost small"
                     onClick={clearRapidSession}
                   >
-                    Netejar
+                    {t("Netejar")}
                   </button>
                 ) : null}
               </div>
               {rapidFeed.length === 0 ? (
                 <p className="hint">
-                  Esperant el primer codi… Cada lectura s'afegeix sola i la càmera continua
-                  oberta per al següent.
+                  {t(
+                    "Esperant el primer codi… Cada lectura s'afegeix sola i la càmera continua oberta per al següent.",
+                  )}
                 </p>
               ) : (
                 <ul className="scan-feed">
@@ -669,10 +674,10 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                         {entry.status === "pending"
                           ? "…"
                           : entry.status === "added"
-                            ? "Afegit"
+                            ? t("Afegit")
                             : entry.status === "not_found"
-                              ? "No trobat"
-                              : "Error"}
+                              ? t("No trobat")
+                              : t("Error")}
                       </span>
                       <span className="scan-feed-body">
                         <strong>{entry.title ?? entry.code}</strong>
@@ -686,7 +691,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                           className="btn ghost small"
                           onClick={() => openManualFromRapid(entry.code)}
                         >
-                          Manual
+                          {t("Manual")}
                         </button>
                       ) : null}
                     </li>
@@ -701,7 +706,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           <form className="lookup-form" onSubmit={runSearch}>
             <div className="field">
               <label className="label" htmlFor={`name-input-${mode}`}>
-                Nom del joc
+                {t("Nom del joc")}
               </label>
               <div className="lookup-row">
                 <input
@@ -709,7 +714,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                   className="input"
                   type="search"
                   autoComplete="off"
-                  placeholder="Ex. Zelda, Forspoken, Black Ops 4…"
+                  placeholder={t("Ex. Zelda, Forspoken, Black Ops 4…")}
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
                   disabled={searching || busy}
@@ -719,13 +724,13 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                   className="btn primary"
                   disabled={searching || busy || searchQuery.trim().length < 2}
                 >
-                  {searching ? "Buscant…" : "Buscar"}
+                  {searching ? t("Buscant…") : t("Buscar")}
                 </button>
               </div>
             </div>
             <div className="field">
               <label className="label" htmlFor={`search-platform-${mode}`}>
-                Plataforma (opcional)
+                {t("Plataforma (opcional)")}
               </label>
               <select
                 id={`search-platform-${mode}`}
@@ -738,22 +743,27 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                 }}
                 disabled={searching || busy}
               >
-                <option value="">Qualsevol plataforma</option>
+                <option value="">{t("Qualsevol plataforma")}</option>
                 {PLATFORMS.map((platform) => (
                   <option key={platform} value={platform}>
-                    {platform}
+                    {t(platform)}
                   </option>
                 ))}
               </select>
               <p className="hint">
-                Es consulta primer el catàleg LaunchBox offline; si no hi ha resultats,
-                IGDB (si està configurat).
+                {t(
+                  "Es consulta primer el catàleg LaunchBox offline; si no hi ha resultats, IGDB (si està configurat).",
+                )}
               </p>
             </div>
           </form>
 
           {searchResults.length > 0 ? (
-            <div className="search-results" role="group" aria-label="Resultats de la cerca">
+            <div
+              className="search-results"
+              role="group"
+              aria-label={t("Resultats de la cerca")}
+            >
               {searchResults.map((candidate) => {
                 const key = `${candidate.source}:${candidate.externalId}`;
                 const isSelected =
@@ -779,20 +789,22 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                       <span className="search-result-title">{candidate.name}</span>
                       <span className="search-result-meta">
                         {[
-                          candidate.platforms[0],
+                          candidate.platforms[0] ? t(candidate.platforms[0]) : null,
                           candidate.releaseDate?.slice(0, 4),
-                          sourceLabel(candidate.source),
+                          sourceLabel(candidate.source, t),
                         ]
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
                     </span>
-                    {isSelected ? <span className="badge verified">Seleccionat</span> : null}
+                    {isSelected ? <span className="badge verified">{t("Seleccionat")}</span> : null}
                   </button>
                 );
               })}
               {searchSource ? (
-                <p className="source-line">Resultats de: {sourceLabel(searchSource)}</p>
+                <p className="source-line">
+                  {t("Resultats de: {source}", { source: sourceLabel(searchSource, t) })}
+                </p>
               ) : null}
             </div>
           ) : null}
@@ -816,7 +828,9 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                     )}
                   </div>
                   <div>
-                    <p className="eyebrow">Seleccionat · {sourceLabel(selected.source)}</p>
+                    <p className="eyebrow">
+                      {t("Seleccionat · {source}", { source: sourceLabel(selected.source, t) })}
+                    </p>
                     <h3 className="result-title">{selected.name}</h3>
                     {selected.summary ? (
                       <p className="result-sub result-summary">{selected.summary}</p>
@@ -842,7 +856,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
               <div className="form-grid">
                 <div className="field">
                   <label className="label" htmlFor="selected-platform">
-                    Plataforma
+                    {t("Plataforma")}
                   </label>
                   <select
                     id="selected-platform"
@@ -853,20 +867,21 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                   >
                     {optionsForCandidate(selected).map((platform) => (
                       <option key={platform} value={platform}>
-                        {platform}
+                        {t(platform)}
                       </option>
                     ))}
                   </select>
                   <p className="hint">
-                    Pots canviar-la a qualsevol plataforma, encara que la metadata en mostri
-                    una altra.
+                    {t(
+                      "Pots canviar-la a qualsevol plataforma, encara que la metadata en mostri una altra.",
+                    )}
                   </p>
                 </div>
                 {!isWishlist ? (
                   <>
                     <div className="field">
                       <label className="label" htmlFor="selected-ownership">
-                        Format
+                        {t("Format")}
                       </label>
                       <select
                         id="selected-ownership"
@@ -880,13 +895,13 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                         }
                         disabled={busy}
                       >
-                        <option value="physical">Físic</option>
-                        <option value="digital">Digital</option>
+                        <option value="physical">{t("Físic")}</option>
+                        <option value="digital">{t("Digital")}</option>
                       </select>
                     </div>
                     <div className="field">
                       <label className="label" htmlFor="selected-condition">
-                        Condició
+                        {t("Condició")}
                       </label>
                       <select
                         id="selected-condition"
@@ -897,10 +912,10 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                         }
                         disabled={busy}
                       >
-                        <option value="">No especificada</option>
+                        <option value="">{t("No especificada")}</option>
                         {CONDITIONS.map((condition) => (
                           <option key={condition} value={condition}>
-                            {condition}
+                            {t(condition)}
                           </option>
                         ))}
                       </select>
@@ -908,14 +923,14 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                     {previewFields.ownership === "physical" ? (
                       <div className="field">
                         <label className="label" htmlFor="selected-region">
-                          Regió
+                          {t("Regió")}
                         </label>
                         <input
                           id="selected-region"
                           className="input"
                           type="text"
                           list="region-options"
-                          placeholder="PAL ES, US, JP…"
+                          placeholder={t("PAL ES, US, JP…")}
                           value={previewFields.region}
                           onChange={(event) => {
                             const region = event.target.value;
@@ -930,7 +945,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                 ) : null}
                 <div className="field span-2">
                   <label className="label" htmlFor="selected-notes">
-                    Notes
+                    {t("Notes")}
                   </label>
                   <input
                     id="selected-notes"
@@ -938,8 +953,8 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                     type="text"
                     placeholder={
                       isWishlist
-                        ? "Prioritat, preu objectiu, botiga on el vas veure…"
-                        : "Edició, botiga, estat de la caixa…"
+                        ? t("Prioritat, preu objectiu, botiga on el vas veure…")
+                        : t("Edició, botiga, estat de la caixa…")
                     }
                     value={previewFields.notes}
                     onChange={(event) =>
@@ -958,10 +973,10 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                   disabled={busy}
                 >
                   {busy
-                    ? "Afegint…"
+                    ? t("Afegint…")
                     : isWishlist
-                      ? "Afegir a desitjos"
-                      : "Afegir a la biblioteca"}
+                      ? t("Afegir a desitjos")
+                      : t("Afegir a la biblioteca")}
                 </button>
                 <button
                   type="button"
@@ -972,7 +987,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                   }}
                   disabled={busy}
                 >
-                  Cancel·lar
+                  {t("Cancel·lar")}
                 </button>
               </div>
             </div>
@@ -991,7 +1006,9 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           <div className="result-head">
             <div>
               <p className="eyebrow">
-                {preview.cached ? "Trobat a la cau local" : "Obtingut d'un proveïdor extern"}
+                {preview.cached
+                  ? t("Trobat a la cau local")
+                  : t("Obtingut d'un proveïdor extern")}
               </p>
               <h3 className="result-title">{preview.game.name}</h3>
               {preview.product && preview.product.title !== preview.game.name ? (
@@ -1000,18 +1017,22 @@ export function AddGame({ mode = "library", onAdded }: Props) {
             </div>
             <div className="badges">
               {preview.verified ? (
-                <span className="badge verified">Verificat</span>
+                <span className="badge verified">{t("Verificat")}</span>
               ) : (
-                <span className="badge subtle">{preview.confidence}% confiança</span>
+                <span className="badge subtle">
+                  {t("{confidence}% confiança", { confidence: preview.confidence })}
+                </span>
               )}
             </div>
           </div>
 
           <div className="badges result-meta">
             <span className="badge platform">
-              {canonicalizePlatform(
-                preview.product?.platform ?? preview.titleCode?.platform,
-              ) ?? "Plataforma desconeguda"}
+              {t(
+                canonicalizePlatform(
+                  preview.product?.platform ?? preview.titleCode?.platform,
+                ) ?? "Plataforma desconeguda",
+              )}
             </span>
             {preview.product?.region ?? preview.titleCode?.region ? (
               <span className="badge subtle">
@@ -1026,10 +1047,12 @@ export function AddGame({ mode = "library", onAdded }: Props) {
             </span>
           </div>
           <p className="source-line">
-            Font: {preview.source} ·{" "}
-            {preview.titleCode
-              ? `Codi de títol ${preview.titleCode.code}`
-              : `GTIN ${preview.gtin ?? ""}`}
+            {t("Font: {source} · {codeLabel}", {
+              source: preview.source,
+              codeLabel: preview.titleCode
+                ? t("Codi de títol {code}", { code: preview.titleCode.code })
+                : `GTIN ${preview.gtin ?? ""}`,
+            })}
           </p>
 
           <div className="form-grid">
@@ -1037,7 +1060,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
               <>
                 <div className="field">
                   <label className="label" htmlFor="preview-ownership">
-                    Format
+                    {t("Format")}
                   </label>
                   <select
                     id="preview-ownership"
@@ -1050,13 +1073,13 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                       })
                     }
                   >
-                    <option value="physical">Físic</option>
-                    <option value="digital">Digital</option>
+                    <option value="physical">{t("Físic")}</option>
+                    <option value="digital">{t("Digital")}</option>
                   </select>
                 </div>
                 <div className="field">
                   <label className="label" htmlFor="preview-condition">
-                    Condició
+                    {t("Condició")}
                   </label>
                   <select
                     id="preview-condition"
@@ -1066,10 +1089,10 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                       setPreviewFields({ ...previewFields, condition: event.target.value })
                     }
                   >
-                    <option value="">No especificada</option>
+                    <option value="">{t("No especificada")}</option>
                     {CONDITIONS.map((condition) => (
                       <option key={condition} value={condition}>
-                        {condition}
+                        {t(condition)}
                       </option>
                     ))}
                   </select>
@@ -1077,14 +1100,14 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                 {previewFields.ownership === "physical" ? (
                   <div className="field">
                     <label className="label" htmlFor="preview-region">
-                      Regió
+                      {t("Regió")}
                     </label>
                     <input
                       id="preview-region"
                       className="input"
                       type="text"
                       list="region-options"
-                      placeholder="PAL ES, US, JP…"
+                      placeholder={t("PAL ES, US, JP…")}
                       value={previewFields.region}
                       onChange={(event) => {
                         const region = event.target.value;
@@ -1098,7 +1121,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
             ) : null}
             <div className="field span-2">
               <label className="label" htmlFor="preview-notes">
-                Notes
+                {t("Notes")}
               </label>
               <input
                 id="preview-notes"
@@ -1106,8 +1129,8 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                 type="text"
                 placeholder={
                   isWishlist
-                    ? "Prioritat, preu objectiu, botiga on el vas veure…"
-                    : "Edició, botiga, estat de la caixa…"
+                    ? t("Prioritat, preu objectiu, botiga on el vas veure…")
+                    : t("Edició, botiga, estat de la caixa…")
                 }
                 value={previewFields.notes}
                 onChange={(event) =>
@@ -1124,10 +1147,14 @@ export function AddGame({ mode = "library", onAdded }: Props) {
               onClick={() => void addPreview()}
               disabled={busy}
             >
-              {busy ? "Afegint…" : isWishlist ? "Afegir a desitjos" : "Afegir a la biblioteca"}
+              {busy
+                ? t("Afegint…")
+                : isWishlist
+                  ? t("Afegir a desitjos")
+                  : t("Afegir a la biblioteca")}
             </button>
             <button type="button" className="btn ghost" onClick={reset} disabled={busy}>
-              Cancel·lar
+              {t("Cancel·lar")}
             </button>
           </div>
         </div>
@@ -1138,20 +1165,30 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           <div className="result-head">
             <div>
               <p className="eyebrow">
-                {manualOrigin === "name" ? "Cap coincidència" : "Codi desconegut"}
+                {manualOrigin === "name" ? t("Cap coincidència") : t("Codi desconegut")}
               </p>
-              <h3 className="result-title">Afegir manualment</h3>
+              <h3 className="result-title">{t("Afegir manualment")}</h3>
               {manualOrigin === "name" ? (
                 <p className="result-sub">
-                  No hem trobat cap joc per aquest nom. El títol ja està omplert amb la
-                  cerca; el pots editar i completar la resta de dades. Es guardarà com a
-                  entrada{isWishlist ? " a la teva llista de desitjos" : " a la biblioteca"}.
+                  {isWishlist
+                    ? t(
+                        "No hem trobat cap joc per aquest nom. El títol ja està omplert amb la cerca; el pots editar i completar la resta de dades. Es guardarà com a entrada a la teva llista de desitjos.",
+                      )
+                    : t(
+                        "No hem trobat cap joc per aquest nom. El títol ja està omplert amb la cerca; el pots editar i completar la resta de dades. Es guardarà com a entrada a la biblioteca.",
+                      )}
                 </p>
               ) : (
                 <p className="result-sub">
-                  No hem trobat <span className="mono">{manual.code || "aquest codi"}</span>{" "}
-                  al catàleg local ni als proveïdors. Omple les dades i es guardarà com a
-                  entrada verificada{isWishlist ? " a la teva llista de desitjos" : ""}.
+                  {t("No hem trobat")}{" "}
+                  <span className="mono">{manual.code || t("aquest codi")}</span>{" "}
+                  {isWishlist
+                    ? t(
+                        "al catàleg local ni als proveïdors. Omple les dades i es guardarà com a entrada verificada a la teva llista de desitjos.",
+                      )
+                    : t(
+                        "al catàleg local ni als proveïdors. Omple les dades i es guardarà com a entrada verificada.",
+                      )}
                 </p>
               )}
             </div>
@@ -1160,42 +1197,42 @@ export function AddGame({ mode = "library", onAdded }: Props) {
           <div className="form-grid">
             <div className="field">
               <label className="label" htmlFor="manual-title">
-                Títol *
+                {t("Títol *")}
               </label>
               <input
                 id="manual-title"
                 className="input"
                 type="text"
                 required
-                placeholder="Ex. Call of Duty: Black Ops 4"
+                placeholder={t("Ex. Call of Duty: Black Ops 4")}
                 value={manual.title}
                 onChange={(event) => setManual({ ...manual, title: event.target.value })}
               />
             </div>
             <div className="field">
               <label className="label" htmlFor="manual-platform">
-                Plataforma
+                {t("Plataforma")}
               </label>
               <input
                 id="manual-platform"
                 className="input"
                 type="text"
                 list="platform-options"
-                placeholder="PlayStation 5, Xbox One…"
+                placeholder={t("PlayStation 5, Xbox One…")}
                 value={manual.platform}
                 onChange={(event) => setManual({ ...manual, platform: event.target.value })}
               />
             </div>
             <div className="field">
               <label className="label" htmlFor="manual-code">
-                Codi EAN/UPC o de títol
+                {t("Codi EAN/UPC o de títol")}
               </label>
               <input
                 id="manual-code"
                 className="input mono"
                 autoCapitalize="characters"
                 spellCheck={false}
-                placeholder="Opcional"
+                placeholder={t("Opcional")}
                 value={manual.code}
                 onChange={(event) => setManual({ ...manual, code: event.target.value })}
               />
@@ -1204,7 +1241,7 @@ export function AddGame({ mode = "library", onAdded }: Props) {
               <>
                 <div className="field">
                   <label className="label" htmlFor="manual-ownership">
-                    Format
+                    {t("Format")}
                   </label>
                   <select
                     id="manual-ownership"
@@ -1214,13 +1251,13 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                       setManual({ ...manual, ownership: event.target.value as Ownership })
                     }
                   >
-                    <option value="physical">Físic</option>
-                    <option value="digital">Digital</option>
+                    <option value="physical">{t("Físic")}</option>
+                    <option value="digital">{t("Digital")}</option>
                   </select>
                 </div>
                 <div className="field">
                   <label className="label" htmlFor="manual-condition">
-                    Condició
+                    {t("Condició")}
                   </label>
                   <select
                     id="manual-condition"
@@ -1228,10 +1265,10 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                     value={manual.condition}
                     onChange={(event) => setManual({ ...manual, condition: event.target.value })}
                   >
-                    <option value="">No especificada</option>
+                    <option value="">{t("No especificada")}</option>
                     {CONDITIONS.map((condition) => (
                       <option key={condition} value={condition}>
-                        {condition}
+                        {t(condition)}
                       </option>
                     ))}
                   </select>
@@ -1239,14 +1276,14 @@ export function AddGame({ mode = "library", onAdded }: Props) {
                 {manual.ownership === "physical" ? (
                   <div className="field">
                     <label className="label" htmlFor="manual-region">
-                      Regió
+                      {t("Regió")}
                     </label>
                     <input
                       id="manual-region"
                       className="input"
                       type="text"
                       list="region-options"
-                      placeholder="PAL ES, US, JP…"
+                      placeholder={t("PAL ES, US, JP…")}
                       value={manual.region}
                       onChange={(event) => {
                         const region = event.target.value;
@@ -1260,13 +1297,13 @@ export function AddGame({ mode = "library", onAdded }: Props) {
             ) : null}
             <div className={`field ${isWishlist ? "span-2" : ""}`}>
               <label className="label" htmlFor="manual-notes">
-                Notes
+                {t("Notes")}
               </label>
               <input
                 id="manual-notes"
                 className="input"
                 type="text"
-                placeholder="Opcional"
+                placeholder={t("Opcional")}
                 value={manual.notes}
                 onChange={(event) => setManual({ ...manual, notes: event.target.value })}
               />
@@ -1275,10 +1312,14 @@ export function AddGame({ mode = "library", onAdded }: Props) {
 
           <div className="result-actions">
             <button type="submit" className="btn primary" disabled={busy}>
-              {busy ? "Afegint…" : isWishlist ? "Afegir a desitjos" : "Afegir manualment"}
+              {busy
+                ? t("Afegint…")
+                : isWishlist
+                  ? t("Afegir a desitjos")
+                  : t("Afegir manualment")}
             </button>
             <button type="button" className="btn ghost" onClick={reset} disabled={busy}>
-              Cancel·lar
+              {t("Cancel·lar")}
             </button>
           </div>
         </form>

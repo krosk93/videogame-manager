@@ -6,25 +6,30 @@ export interface MetadataSourceInfo {
   title: string;
 }
 
-export function metadataSourceInfo(source: string | null | undefined): MetadataSourceInfo {
+type Translate = (key: string, vars?: Record<string, string | number>) => string;
+
+export function metadataSourceInfo(
+  source: string | null | undefined,
+  t: Translate = (key) => key,
+): MetadataSourceInfo {
   if (source === "launchbox") {
     return {
       label: "LaunchBox",
       className: "metadata-launchbox",
-      title: "Metadades trobades a la base de dades de LaunchBox",
+      title: t("Metadades trobades a la base de dades de LaunchBox"),
     };
   }
   if (source === "igdb") {
     return {
       label: "IGDB",
       className: "metadata-igdb",
-      title: "Metadades trobades a la base de dades d'IGDB",
+      title: t("Metadades trobades a la base de dades d'IGDB"),
     };
   }
   return {
-    label: "Cap",
+    label: t("Cap"),
     className: "metadata-none",
-    title: "No s'ha trobat a LaunchBox ni a IGDB",
+    title: t("No s'ha trobat a LaunchBox ni a IGDB"),
   };
 }
 

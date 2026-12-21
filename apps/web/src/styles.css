@@ -3756,3 +3756,52 @@ select.input option {
 .admin-match-candidate .admin-item-meta {
   margin-top: 2px;
 }
+
+/* Language switcher */
+.lang-switcher {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.lang-switcher.floating {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 40;
+}
+
+.lang-select {
+  width: auto;
+  min-width: 92px;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  border-radius: 999px;
+  background: rgba(8, 12, 19, 0.82);
+}
+
+.public-topbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+@media (max-width: 680px) {
+  .dashboard-topbar .user-avatar {
+    display: none;
+  }
+
+  .dashboard-topbar .user-area {
+    gap: 6px;
+  }
+
+  .public-topbar-actions {
+    gap: 6px;
+  }
+
+  .lang-select {
+    padding: 6px 8px;
+  }
+}

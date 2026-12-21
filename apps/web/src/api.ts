@@ -265,6 +265,7 @@ if (typeof window !== "undefined") {
 }
 
 import { apiUrl } from "./runtimeConfig";
+import { translateText } from "./i18n";
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -281,7 +282,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       credentials: "include",
     });
   } catch {
-    throw new ApiError("No s'ha pogut connectar amb l'API. Està en marxa?", 0);
+    throw new ApiError(translateText("No s'ha pogut connectar amb l'API. Està en marxa?"), 0);
   }
 
   const text = await response.text();
@@ -298,9 +299,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (response.status === 401 && !path.startsWith("/auth/")) {
       window.dispatchEvent(new Event("vgm:unauthorized"));
     }
-    const message =
+    const rawMessage =
       (data && typeof data === "object" && typeof data.message === "string" && data.message) ||
       `Error ${response.status}`;
+    const message = translateText(rawMessage);
     throw new ApiError(message, response.status, data?.error, data);
   }
 

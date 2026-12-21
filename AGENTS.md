@@ -4,8 +4,11 @@ Pnpm TypeScript monorepo for a multi-user video game shelf: Fastify API + React/
 SQLite + Drizzle, offline LaunchBox metadata, EAN/UPC + title-code lookup, public
 libraries, valuations from admin CSV prices, and user/admin roles.
 
-The repo docs, UI copy and API error messages are in **Catalan**; keep new user-facing
-text in Catalan. Code comments/types are mixed English/Catalan.
+The repo docs and API error messages are in **Catalan**. The web UI is multilingual
+(ca/es/en) via `apps/web/src/i18n.tsx`: Catalan source text is the translation key and
+`locales/es.ts` + `locales/en.ts` hold the translations. Add every new UI string to both
+dictionaries; API errors are translated client-side through the same key dictionary.
+Code comments/types are mixed English/Catalan.
 
 ## Commands
 
@@ -44,6 +47,10 @@ Tests use in-memory SQLite and fake providers; no network or LaunchBox DB is req
 - `apps/web/src/App.tsx` — no router; reads `window.location` manually for `/u/:slug` and
   `/register?invite=...`. Vite dev proxies `/api`; Nginx production web container is **static
   only** and does not proxy the API.
+- `apps/web/src/i18n.tsx` — `I18nProvider`/`useI18n()` (`t`, date/number/money formatters),
+  browser/localStorage (`vgm.lang`) language detection, `LanguageSwitcher`, and
+  `translateText` used by `api.ts` for server messages. `locales/es.ts`/`en.ts` keyed by
+  Catalan source strings (with `{name}` placeholders); condition/platform display uses `t`.
 - `packages/db` — Drizzle schema (`schema.ts`), idempotent raw SQL migrations (`migrate.ts`),
   seed, SQLite opener (`openDatabase` returns both Drizzle `db` and raw `sqlite`).
 - `packages/providers` — GTIN validation, barcode/IGDB/Title Screen providers, platform

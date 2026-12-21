@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { canonicalizePlatform } from "@vgm/providers";
 import { api, ApiError, type PublicLibrary as PublicLibraryData } from "../api";
 import { coverStyle, initials, metadataSourceInfo } from "../format";
+import { LanguageSwitcher, useI18n } from "../i18n";
 import {
   sortLibraryItems,
   type LibrarySortDirection,
@@ -15,7 +16,8 @@ import { ValuationCard } from "./ValuationCard";
 import { VirtualGrid } from "./VirtualGrid";
 
 function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) {
-  const meta = metadataSourceInfo(item.game.metadataSource);
+  const { t } = useI18n();
+  const meta = metadataSourceInfo(item.game.metadataSource, t);
   return (
     <article className="game-card">
       <div
@@ -40,11 +42,11 @@ function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) 
         ) : null}
         <div className="badges">
           <span className={`badge ${item.ownership === "physical" ? "physical" : "digital"}`}>
-            {item.ownership === "physical" ? "Físic" : "Digital"}
+            {t(item.ownership === "physical" ? "Físic" : "Digital")}
           </span>
-          <span className="badge platform">{item.platform}</span>
+          <span className="badge platform">{t(item.platform)}</span>
           {item.region ? <span className="badge subtle">{item.region}</span> : null}
-          {item.condition ? <span className="badge subtle">{item.condition}</span> : null}
+          {item.condition ? <span className="badge subtle">{t(item.condition)}</span> : null}
           <span className={`badge ${meta.className}`} title={meta.title}>
             {meta.label}
           </span>
@@ -58,7 +60,7 @@ function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) 
           <p className="meta-line">
             {[item.product.edition, item.game.releaseDate?.slice(0, 4)]
               .filter(Boolean)
-              .join(" · ") || "Release"}
+              .join(" · ") || t("Release")}
           </p>
         ) : null}
       </div>
@@ -67,6 +69,7 @@ function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) 
 }
 
 export function PublicLibrary({ slug }: { slug: string }) {
+  const { t } = useI18n();
   const [data, setData] = useState<PublicLibraryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -87,9 +90,11 @@ export function PublicLibrary({ slug }: { slug: string }) {
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 404) {
-          setError("Aquesta biblioteca no existeix o no és pública.");
+          setError(t("Aquesta biblioteca no existeix o no és pública."));
         } else {
-          setError(err instanceof Error ? err.message : "No s'ha pogut carregar la biblioteca");
+          setError(
+            err instanceof Error ? err.message : t("No s'ha pogut carregar la biblioteca"),
+          );
         }
       })
       .finally(() => {
@@ -160,68 +165,75 @@ export function PublicLibrary({ slug }: { slug: string }) {
   return (
     <div className="public-shell">
       <a className="skip-link" href="#main-content">
-        Salta al contingut principal
+        {t("Salta al contingut principal")}
       </a>
       <header className="topbar public-topbar">
         <a className="brand brand-link" href="/">
           <LogoMark size={34} />
           <div>
             <p className="brand-title">GameShelf</p>
-            <p className="brand-subtitle">Biblioteca pública</p>
+            <p className="brand-subtitle">{t("Biblioteca pública")}</p>
           </div>
         </a>
-        <a className="btn ghost small" href="/">
-          Torna a l'inici
-        </a>
+        <div className="public-topbar-actions">
+          <a className="btn ghost small" href="/">
+            {t("Torna a l'inici")}
+          </a>
+          <LanguageSwitcher />
+        </div>
       </header>
 
       <main id="main-content" className="public-main" tabIndex={-1}>
         {loading ? (
           <div className="boot inline" role="status">
             <div className="spinner" aria-hidden="true" />
-            <span>Carregant la biblioteca…</span>
+            <span>{t("Carregant la biblioteca…")}</span>
           </div>
         ) : error ? (
           <div className="panel public-error" role="alert">
-            <h1>Biblioteca no disponible</h1>
+            <h1>{t("Biblioteca no disponible")}</h1>
             <p>{error}</p>
             <a className="btn ghost" href="/">
-              Torna a l'inici
+              {t("Torna a l'inici")}
             </a>
           </div>
         ) : data ? (
           <>
             <section className="public-hero" aria-labelledby="public-library-title">
               <div className="public-hero-copy">
-                <p className="eyebrow">Biblioteca pública</p>
+                <p className="eyebrow">{t("Biblioteca pública")}</p>
                 <h1 id="public-library-title" className="public-title">
                   {data.owner.name}
                 </h1>
                 <p className="public-sub">
-                  Col·lecció de videojocs físics i digitals · <span className="mono">/u/{data.slug}</span>
+                  {t("Col·lecció de videojocs físics i digitals")} ·{" "}
+                  <span className="mono">/u/{data.slug}</span>
                 </p>
               </div>
-              <div className="stats" aria-label="Resum de la biblioteca pública">
+              <div className="stats" aria-label={t("Resum de la biblioteca pública")}>
                 <div className="stat">
                   <span className="stat-value">{stats.total}</span>
-                  <span className="stat-label">jocs</span>
+                  <span className="stat-label">{t("jocs")}</span>
                 </div>
                 <div className="stat">
                   <span className="stat-value">{stats.games}</span>
-                  <span className="stat-label">títols</span>
+                  <span className="stat-label">{t("títols")}</span>
                 </div>
                 <div className="stat">
                   <span className="stat-value">{stats.physical}</span>
-                  <span className="stat-label">físics</span>
+                  <span className="stat-label">{t("físics")}</span>
                 </div>
                 <div className="stat">
                   <span className="stat-value">{stats.digital}</span>
-                  <span className="stat-label">digitals</span>
+                  <span className="stat-label">{t("digitals")}</span>
                 </div>
               </div>
             </section>
 
-            <section className="panel library-panel" aria-label="Jocs de la biblioteca pública">
+            <section
+              className="panel library-panel"
+              aria-label={t("Jocs de la biblioteca pública")}
+            >
               {items.length > 0 ? (
                 <ValuationCard mode="public" slug={slug} refreshKey={valuationKey} />
               ) : null}
@@ -240,10 +252,12 @@ export function PublicLibrary({ slug }: { slug: string }) {
                   <input
                     className="input search-input"
                     type="search"
-                    placeholder="Filtrar per títol, plataforma, regió, condició o gènere…"
+                    placeholder={t(
+                      "Filtrar per títol, plataforma, regió, condició o gènere…",
+                    )}
                     value={filter}
                     onChange={(event) => setFilter(event.target.value)}
-                    aria-label="Filtrar biblioteca pública"
+                    aria-label={t("Filtrar biblioteca pública")}
                   />
                 </div>
                 <LibrarySortControls
@@ -271,16 +285,20 @@ export function PublicLibrary({ slug }: { slug: string }) {
                   <div className="empty-icon" aria-hidden="true">
                     🎮
                   </div>
-                  <h3 className="empty-title">Aquesta biblioteca encara no té jocs</h3>
-                  <p className="empty-text">Torna-hi més tard per veure la col·lecció.</p>
+                  <h3 className="empty-title">{t("Aquesta biblioteca encara no té jocs")}</h3>
+                  <p className="empty-text">
+                    {t("Torna-hi més tard per veure la col·lecció.")}
+                  </p>
                 </div>
               ) : visible.length === 0 ? (
                 <div className="empty">
                   <div className="empty-icon" aria-hidden="true">
                     ⌕
                   </div>
-                  <h3 className="empty-title">Cap coincidència</h3>
-                  <p className="empty-text">Prova una altra cerca o una altra plataforma.</p>
+                  <h3 className="empty-title">{t("Cap coincidència")}</h3>
+                  <p className="empty-text">
+                    {t("Prova una altra cerca o una altra plataforma.")}
+                  </p>
                   <button
                     type="button"
                     className="btn ghost small"
@@ -289,14 +307,14 @@ export function PublicLibrary({ slug }: { slug: string }) {
                       setPlatformFilter("all");
                     }}
                   >
-                    Neteja els filtres
+                    {t("Neteja els filtres")}
                   </button>
                 </div>
               ) : (
                 <VirtualGrid
                   items={visible}
                   getKey={(item) => item.id}
-                  ariaLabel="Jocs de la biblioteca pública"
+                  ariaLabel={t("Jocs de la biblioteca pública")}
                   renderItem={(item) => <PublicGameCard item={item} />}
                 />
               )}
@@ -306,8 +324,8 @@ export function PublicLibrary({ slug }: { slug: string }) {
       </main>
 
       <footer className="footer">
-        <span>GameShelf · Biblioteca pública</span>
-        <span>Només es mostren les dades públiques de la col·lecció</span>
+        <span>{t("GameShelf · Biblioteca pública")}</span>
+        <span>{t("Només es mostren les dades públiques de la col·lecció")}</span>
       </footer>
     </div>
   );

@@ -374,6 +374,11 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 
 ## Web
 
+- **Multilingüe (català, castellà i anglès)**: selector d'idioma a la pantalla d'accés, la
+  barra de navegació i la biblioteca pública. La preferència es desa a `localStorage`
+  (`vgm.lang`); si no n'hi ha, es detecta pel navegador (`ca` per defecte). Els textos,
+  dates, imports, condicions i missatges d'error de l'API es tradueixen en temps real;
+  els valors desats a la BD (condicions, formats, plataformes) no canvien.
 - Pestanyes **Biblioteca**, **Desitjos**, **Compartir** i, si l'usuari és admin, **Admin** a la barra superior (amb comptadors).
 - Biblioteca amb estadístiques (jocs, títols, físics, digitals), filtre i eliminació.
 - Biblioteca privada i pública: filtre per text, **filtre/vista per plataforma** amb

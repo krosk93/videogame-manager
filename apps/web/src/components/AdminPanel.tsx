@@ -10,6 +10,7 @@ import {
   type PriceSummary,
   type RegistrationMode,
 } from "../api";
+import { useI18n } from "../i18n";
 
 const MODE_LABELS: Record<RegistrationMode, string> = {
   open: "Obert",
@@ -43,27 +44,12 @@ function matchScoreLabel(score: number | null): string | null {
   return `${Math.round(score * 100)}%`;
 }
 
-function formatDate(value: string | null): string | null {
-  if (!value) return null;
-  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("ca-ES", { dateStyle: "medium" }).format(date);
-}
-
-function formatDateTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("ca-ES", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
 function invitationUrl(token: string): string {
   return `${window.location.origin}/register?invite=${encodeURIComponent(token)}`;
 }
 
 export function AdminPanel() {
+  const { t, formatDate, formatDateTime } = useI18n();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -113,7 +99,7 @@ export function AdminPanel() {
       } catch (err) {
         if (!cancelled) {
           setLoadError(
-            err instanceof Error ? err.message : "No s'ha pogut carregar l'administració",
+            err instanceof Error ? err.message : t("No s'ha pogut carregar l'administració"),
           );
         }
       } finally {
@@ -145,9 +131,9 @@ export function AdminPanel() {
       const res = await api.updateAdminRegistration(registrationMode);
       setRegistrationMode(res.mode);
       setSavedMode(res.mode);
-      setRegNotice("Mode de registre desat.");
+      setRegNotice(t("Mode de registre desat."));
     } catch (err) {
-      setRegError(err instanceof Error ? err.message : "No s'ha pogut desar el mode");
+      setRegError(err instanceof Error ? err.message : t("No s'ha pogut desar el mode"));
     } finally {
       setSavingMode(false);
     }
@@ -162,9 +148,9 @@ export function AdminPanel() {
       const res = await api.createInvitation(note.trim() || undefined);
       setInvitations((previous) => [res.invitation, ...previous]);
       setNote("");
-      setRegNotice("Invitació creada. Comparteix l'enllaç amb la persona convidada.");
+      setRegNotice(t("Invitació creada. Comparteix l'enllaç amb la persona convidada."));
     } catch (err) {
-      setRegError(err instanceof Error ? err.message : "No s'ha pogut crear la invitació");
+      setRegError(err instanceof Error ? err.message : t("No s'ha pogut crear la invitació"));
     } finally {
       setCreatingInvitation(false);
     }
@@ -177,9 +163,9 @@ export function AdminPanel() {
     try {
       await api.deleteInvitation(invitation.id);
       setInvitations((previous) => previous.filter((item) => item.id !== invitation.id));
-      setRegNotice("Invitació eliminada.");
+      setRegNotice(t("Invitació eliminada."));
     } catch (err) {
-      setRegError(err instanceof Error ? err.message : "No s'ha pogut eliminar la invitació");
+      setRegError(err instanceof Error ? err.message : t("No s'ha pogut eliminar la invitació"));
     } finally {
       setRevokingId(null);
     }
@@ -193,7 +179,7 @@ export function AdminPanel() {
         setCopiedId((current) => (current === invitation.id ? null : current));
       }, 2200);
     } catch {
-      setRegError("No s'ha pogut copiar l'enllaç al porta-retalls");
+      setRegError(t("No s'ha pogut copiar l'enllaç al porta-retalls"));
     }
   }
 
@@ -209,11 +195,18 @@ export function AdminPanel() {
       setPriceSummary(result.summary);
       setPriceMatches(await api.adminPriceMatches("review", 50));
       setPriceNotice(
-        `CSV processat: ${result.importedRows} de ${result.totalRows} files importades · ` +
-          `${result.matchedRows} coincidències · ${result.reviewRows} a revisar.`,
+        t(
+          "CSV processat: {imported} de {total} files importades · {matched} coincidències · {review} a revisar.",
+          {
+            imported: result.importedRows,
+            total: result.totalRows,
+            matched: result.matchedRows,
+            review: result.reviewRows,
+          },
+        ),
       );
     } catch (err) {
-      setPriceError(err instanceof Error ? err.message : "No s'ha pogut importar el CSV");
+      setPriceError(err instanceof Error ? err.message : t("No s'ha pogut importar el CSV"));
     } finally {
       setUploadingPrices(false);
     }
@@ -222,7 +215,9 @@ export function AdminPanel() {
   async function handleClearPrices() {
     if (
       !window.confirm(
-        "Segur que vols esborrar tots els preus CSV? Les valoracions quedaran desactivades fins que tornis a pujar un fitxer.",
+        t(
+          "Segur que vols esborrar tots els preus CSV? Les valoracions quedaran desactivades fins que tornis a pujar un fitxer.",
+        ),
       )
     ) {
       return;
@@ -236,9 +231,9 @@ export function AdminPanel() {
       setPriceMatches({ items: [], counts: { exact: 0, alias: 0, fuzzy: 0, manual: 0, unmatched: 0 } });
       setImportResult(null);
       setReviewingId(null);
-      setPriceNotice("S'han esborrat tots els preus CSV.");
+      setPriceNotice(t("S'han esborrat tots els preus CSV."));
     } catch (err) {
-      setPriceError(err instanceof Error ? err.message : "No s'han pogut esborrar els preus");
+      setPriceError(err instanceof Error ? err.message : t("No s'han pogut esborrar els preus"));
     } finally {
       setClearingPrices(false);
     }
@@ -247,7 +242,7 @@ export function AdminPanel() {
   async function runMatchSearch(query: string, platform: string) {
     const trimmed = query.trim();
     if (trimmed.length < 2) {
-      setMatchError("Cal indicar almenys 2 caràcters per cercar.");
+      setMatchError(t("Cal indicar almenys 2 caràcters per cercar."));
       return;
     }
     setSearchingMatch(true);
@@ -257,7 +252,7 @@ export function AdminPanel() {
       const res = await api.searchGames(trimmed, platform || undefined);
       setMatchResults(res.results);
     } catch (err) {
-      setMatchError(err instanceof Error ? err.message : "No s'ha pogut cercar el joc");
+      setMatchError(err instanceof Error ? err.message : t("No s'ha pogut cercar el joc"));
     } finally {
       setSearchingMatch(false);
     }
@@ -281,7 +276,9 @@ export function AdminPanel() {
   async function assignMatch(item: PriceMatchItem, candidate: GameMetadataCandidate) {
     const documentId = candidateDocumentId(candidate);
     if (!documentId) {
-      setMatchError("Aquest resultat no pertany a un catàleg indexat; tria'n un de LaunchBox o local.");
+      setMatchError(
+        t("Aquest resultat no pertany a un catàleg indexat; tria'n un de LaunchBox o local."),
+      );
       return;
     }
     setAssigningMatchId(item.id);
@@ -294,9 +291,16 @@ export function AdminPanel() {
       setPriceMatches(matches);
       setReviewingId(null);
       setMatchResults([]);
-      setPriceNotice(`«${item.title}» s'ha assignat a «${candidate.name}» i s'ha desat com a àlies.`);
+      setPriceNotice(
+        t("«{title}» s'ha assignat a «{candidate}» i s'ha desat com a àlies.", {
+          title: item.title,
+          candidate: candidate.name,
+        }),
+      );
     } catch (err) {
-      setMatchError(err instanceof Error ? err.message : "No s'ha pogut assignar la coincidència");
+      setMatchError(
+        err instanceof Error ? err.message : t("No s'ha pogut assignar la coincidència"),
+      );
     } finally {
       setAssigningMatchId(null);
     }
@@ -318,13 +322,14 @@ export function AdminPanel() {
       <section className="panel" aria-labelledby="admin-registration-title">
         <div className="panel-head">
           <div className="panel-copy">
-            <p className="eyebrow">Administració</p>
+            <p className="eyebrow">{t("Administració")}</p>
             <h2 id="admin-registration-title" className="panel-title">
-              Registre i invitacions
+              {t("Registre i invitacions")}
             </h2>
             <p className="panel-description">
-              Controla qui pot crear un compte: obert, només amb invitació d'un sol ús o
-              tancat.
+              {t(
+                "Controla qui pot crear un compte: obert, només amb invitació d'un sol ús o tancat.",
+              )}
             </p>
           </div>
         </div>
@@ -332,14 +337,14 @@ export function AdminPanel() {
         {loading ? (
           <div className="loading-row" role="status">
             <div className="spinner" aria-hidden="true" />
-            <span>Carregant l'administració…</span>
+            <span>{t("Carregant l'administració…")}</span>
           </div>
         ) : (
           <>
             <div className="admin-section">
               <div className="field">
                 <label className="label" htmlFor="admin-registration-mode">
-                  Mode de registre
+                  {t("Mode de registre")}
                 </label>
                 <select
                   id="admin-registration-mode"
@@ -350,15 +355,15 @@ export function AdminPanel() {
                     setRegNotice(null);
                   }}
                 >
-                  <option value="open">Obert — qualsevol pot crear un compte</option>
+                  <option value="open">{t("Obert — qualsevol pot crear un compte")}</option>
                   <option value="invite">
-                    Només per invitació — cal un enllaç d'un sol ús
+                    {t("Només per invitació — cal un enllaç d'un sol ús")}
                   </option>
-                  <option value="closed">Tancat — ningú no es pot registrar</option>
+                  <option value="closed">{t("Tancat — ningú no es pot registrar")}</option>
                 </select>
                 <p className="hint">
-                  Mode actiu: <strong>{MODE_LABELS[savedMode]}</strong>. Els comptes ja
-                  existents hi poden seguir iniciant sessió.
+                  {t("Mode actiu:")} <strong>{t(MODE_LABELS[savedMode])}</strong>.{" "}
+                  {t("Els comptes ja existents hi poden seguir iniciant sessió.")}
                 </p>
               </div>
               <div className="result-actions">
@@ -370,17 +375,18 @@ export function AdminPanel() {
                   aria-busy={savingMode}
                 >
                   {savingMode ? <span className="button-spinner" aria-hidden="true" /> : null}
-                  {savingMode ? "Desant…" : "Desa el mode"}
+                  {savingMode ? t("Desant…") : t("Desa el mode")}
                 </button>
               </div>
             </div>
 
             <div className="admin-section">
               <div>
-                <h3 className="admin-section-title">Invitacions</h3>
+                <h3 className="admin-section-title">{t("Invitacions")}</h3>
                 <p className="hint">
-                  Cada enllaç d'invitació serveix per crear un sol compte. Només s'utilitzen
-                  quan el mode de registre és «Només per invitació».
+                  {t(
+                    "Cada enllaç d'invitació serveix per crear un sol compte. Només s'utilitzen quan el mode de registre és «Només per invitació».",
+                  )}
                 </p>
               </div>
 
@@ -388,8 +394,8 @@ export function AdminPanel() {
                 <input
                   className="input"
                   type="text"
-                  placeholder="Nota opcional (per a qui és?)"
-                  aria-label="Nota de la invitació"
+                  placeholder={t("Nota opcional (per a qui és?)")}
+                  aria-label={t("Nota de la invitació")}
                   value={note}
                   maxLength={120}
                   onChange={(event) => setNote(event.target.value)}
@@ -403,12 +409,12 @@ export function AdminPanel() {
                   {creatingInvitation ? (
                     <span className="button-spinner" aria-hidden="true" />
                   ) : null}
-                  {creatingInvitation ? "Creant…" : "Genera una invitació"}
+                  {creatingInvitation ? t("Creant…") : t("Genera una invitació")}
                 </button>
               </form>
 
               {invitations.length === 0 ? (
-                <p className="hint">Encara no hi ha cap invitació generada.</p>
+                <p className="hint">{t("Encara no hi ha cap invitació generada.")}</p>
               ) : (
                 <div className="admin-list">
                   {invitations.map((invitation) => {
@@ -418,7 +424,7 @@ export function AdminPanel() {
                         <div className="admin-item-head">
                           <div className="result-actions">
                             <span className={`badge ${active ? "physical" : "subtle"}`}>
-                              {active ? "Activa" : "Utilitzada"}
+                              {active ? t("Activa") : t("Utilitzada")}
                             </span>
                             {invitation.note ? <strong>{invitation.note}</strong> : null}
                           </div>
@@ -429,19 +435,23 @@ export function AdminPanel() {
                             disabled={revokingId === invitation.id}
                           >
                             {revokingId === invitation.id
-                              ? "Eliminant…"
+                              ? t("Eliminant…")
                               : active
-                                ? "Revoca"
-                                : "Elimina"}
+                                ? t("Revoca")
+                                : t("Elimina")}
                           </button>
                         </div>
                         <p className="admin-item-meta">
-                          Creada el {formatDateTime(invitation.createdAt)}
+                          {t("Creada el {date}", {
+                            date: formatDateTime(invitation.createdAt),
+                          })}
                           {invitation.usedAt
-                            ? ` · Utilitzada el ${formatDateTime(invitation.usedAt)}`
+                            ? ` · ${t("Utilitzada el {date}", {
+                                date: formatDateTime(invitation.usedAt),
+                              })}`
                             : ""}
                           {invitation.usedByEmail
-                            ? ` per ${invitation.usedByEmail}`
+                            ? ` · ${t("per {email}", { email: invitation.usedByEmail })}`
                             : ""}
                         </p>
                         {active ? (
@@ -451,7 +461,7 @@ export function AdminPanel() {
                               type="text"
                               readOnly
                               value={invitationUrl(invitation.token)}
-                              aria-label="Enllaç d'invitació"
+                              aria-label={t("Enllaç d'invitació")}
                               onFocus={(event) => event.currentTarget.select()}
                             />
                             <button
@@ -459,7 +469,7 @@ export function AdminPanel() {
                               className={`btn ghost ${copiedId === invitation.id ? "copied" : ""}`}
                               onClick={() => void copyInvitation(invitation)}
                             >
-                              {copiedId === invitation.id ? "Copiat!" : "Copiar"}
+                              {copiedId === invitation.id ? t("Copiat!") : t("Copiar")}
                             </button>
                           </div>
                         ) : null}
@@ -487,13 +497,14 @@ export function AdminPanel() {
       <section className="panel" aria-labelledby="admin-prices-title">
         <div className="panel-head">
           <div className="panel-copy">
-            <p className="eyebrow">Valoració</p>
+            <p className="eyebrow">{t("Valoració")}</p>
             <h2 id="admin-prices-title" className="panel-title">
-              Preus CSV
+              {t("Preus CSV")}
             </h2>
             <p className="panel-description">
-              Puja un fitxer de preus per calcular la valoració aproximada de les
-              biblioteques físiques.
+              {t(
+                "Puja un fitxer de preus per calcular la valoració aproximada de les biblioteques físiques.",
+              )}
             </p>
           </div>
         </div>
@@ -501,7 +512,7 @@ export function AdminPanel() {
         {loading ? (
           <div className="loading-row" role="status">
             <div className="spinner" aria-hidden="true" />
-            <span>Carregant els preus…</span>
+            <span>{t("Carregant els preus…")}</span>
           </div>
         ) : (
           <>
@@ -510,33 +521,39 @@ export function AdminPanel() {
                 <div className="admin-stats">
                   <div className="stat">
                     <span className="stat-value">{priceSummary.count}</span>
-                    <span className="source-line">preus</span>
+                    <span className="source-line">{t("preus")}</span>
                   </div>
                   <div className="stat">
                     <span className="stat-value">{priceSummary.platforms.length}</span>
-                    <span className="source-line">plataformes</span>
+                    <span className="source-line">{t("plataformes")}</span>
                   </div>
                   <div className="stat">
                     <span className="stat-value">
-                      {formatDate(priceSummary.latestPriceDate) ?? "—"}
+                      {priceSummary.latestPriceDate
+                        ? formatDate(priceSummary.latestPriceDate)
+                        : "—"}
                     </span>
-                    <span className="source-line">data dels preus</span>
+                    <span className="source-line">{t("data dels preus")}</span>
                   </div>
                 </div>
                 {priceSummary.platforms.length > 0 ? (
                   <p className="admin-item-meta">
-                    Plataformes: {priceSummary.platforms.join(", ")}
+                    {t("Plataformes: {platforms}", {
+                      platforms: priceSummary.platforms.join(", "),
+                    })}
                   </p>
                 ) : null}
                 {priceSummary.lastImport ? (
                   <p className="admin-item-meta">
-                    Darrer fitxer: <strong>{priceSummary.lastImport.filename}</strong> ·{" "}
-                    {priceSummary.lastImport.importedRows}/
-                    {priceSummary.lastImport.totalRows} files importades ·{" "}
-                    {formatDateTime(priceSummary.lastImport.createdAt)}
+                    {t("Darrer fitxer:")} <strong>{priceSummary.lastImport.filename}</strong> ·{" "}
+                    {t("{imported}/{total} files importades", {
+                      imported: priceSummary.lastImport.importedRows,
+                      total: priceSummary.lastImport.totalRows,
+                    })}{" "}
+                    · {formatDateTime(priceSummary.lastImport.createdAt)}
                   </p>
                 ) : (
-                  <p className="hint">Encara no s'ha importat cap fitxer de preus.</p>
+                  <p className="hint">{t("Encara no s'ha importat cap fitxer de preus.")}</p>
                 )}
               </div>
             ) : null}
@@ -544,7 +561,7 @@ export function AdminPanel() {
             <div className="admin-section">
               <div className="field">
                 <label className="label" htmlFor="admin-price-file">
-                  Fitxer CSV de preus
+                  {t("Fitxer CSV de preus")}
                 </label>
                 <input
                   id="admin-price-file"
@@ -558,12 +575,14 @@ export function AdminPanel() {
                   }}
                 />
                 <p className="hint">
-                  Capçalera esperada:{" "}
+                  {t("Capçalera esperada:")}{" "}
                   <span className="mono">
                     game,console,loose_val,complete_val,new_val,date(D/M/Y)
                   </span>
-                  . Els valors buits o <span className="mono">N/A</span> s'ignoren, les
-                  files sense cap preu se salten i les dates han de ser D/M/Y.
+                  . {t("Els valors buits o")} <span className="mono">N/A</span>{" "}
+                  {t(
+                    "s'ignoren, les files sense cap preu se salten i les dates han de ser D/M/Y.",
+                  )}
                 </p>
               </div>
               <div className="result-actions">
@@ -577,7 +596,7 @@ export function AdminPanel() {
                   {uploadingPrices ? (
                     <span className="button-spinner" aria-hidden="true" />
                   ) : null}
-                  {uploadingPrices ? "Important…" : "Importa els preus"}
+                  {uploadingPrices ? t("Important…") : t("Importa els preus")}
                 </button>
                 <button
                   type="button"
@@ -588,23 +607,30 @@ export function AdminPanel() {
                   }
                   aria-busy={clearingPrices}
                 >
-                  {clearingPrices ? "Esborrant…" : "Esborra tots els preus"}
+                  {clearingPrices ? t("Esborrant…") : t("Esborra tots els preus")}
                 </button>
               </div>
             </div>
 
             {importResult && importResult.errors.length > 0 ? (
               <div className="error-banner" role="alert">
-                <strong>Files ignorades:</strong>
+                <strong>{t("Files ignorades:")}</strong>
                 <ul className="admin-error-list">
                   {importResult.errors.slice(0, 8).map((item, index) => (
                     <li key={`${item.line}-${index}`}>
-                      Línia {item.line}: {item.message}
+                      {t("Línia {line}: {message}", {
+                        line: item.line,
+                        message: t(item.message),
+                      })}
                     </li>
                   ))}
                 </ul>
                 {importResult.errors.length > 8 ? (
-                  <span>I {importResult.errors.length - 8} errors més.</span>
+                  <span>
+                    {t("I {count} errors més.", {
+                      count: importResult.errors.length - 8,
+                    })}
+                  </span>
                 ) : null}
               </div>
             ) : null}
@@ -612,12 +638,11 @@ export function AdminPanel() {
             {priceMatches ? (
               <div className="admin-section">
                 <div>
-                  <h3 className="admin-section-title">Coincidències de preus</h3>
+                  <h3 className="admin-section-title">{t("Coincidències de preus")}</h3>
                   <p className="hint">
-                    Els títols del CSV es comparen amb el catàleg mitjançant cerca fuzzy
-                    (FTS5 trigram + similitud). Revisa les coincidències dubtoses o sense
-                    coincidència i assigna'ls el joc correcte: es desarà com a àlies per a
-                    futures importacions.
+                    {t(
+                      "Els títols del CSV es comparen amb el catàleg mitjançant cerca fuzzy (FTS5 trigram + similitud). Revisa les coincidències dubtoses o sense coincidència i assigna'ls el joc correcte: es desarà com a àlies per a futures importacions.",
+                    )}
                   </p>
                 </div>
                 <div className="admin-stats">
@@ -625,7 +650,7 @@ export function AdminPanel() {
                     (status) => (
                       <div className="stat" key={status}>
                         <span className="stat-value">{priceMatches.counts[status] ?? 0}</span>
-                        <span className="source-line">{MATCH_LABELS[status]}</span>
+                        <span className="source-line">{t(MATCH_LABELS[status])}</span>
                       </div>
                     ),
                   )}
@@ -633,8 +658,9 @@ export function AdminPanel() {
 
                 {priceMatches.items.length === 0 ? (
                   <p className="hint">
-                    No hi ha cap coincidència pendent de revisar. Totes les files tenen una
-                    coincidència exacta, per àlies o manual.
+                    {t(
+                      "No hi ha cap coincidència pendent de revisar. Totes les files tenen una coincidència exacta, per àlies o manual.",
+                    )}
                   </p>
                 ) : (
                   <div className="admin-list">
@@ -651,8 +677,10 @@ export function AdminPanel() {
                                 }`}
                               >
                                 {item.matchStatus === "unmatched"
-                                  ? "Sense coincidència"
-                                  : `Dubtosa${scoreLabel ? ` · ${scoreLabel}` : ""}`}
+                                  ? t("Sense coincidència")
+                                  : scoreLabel
+                                    ? t("Dubtosa · {score}", { score: scoreLabel })
+                                    : t("Dubtosa")}
                               </span>
                               <strong>{item.title}</strong>
                             </div>
@@ -661,14 +689,14 @@ export function AdminPanel() {
                               className="btn ghost small"
                               onClick={() => startReview(item)}
                             >
-                              {reviewing ? "Tanca" : "Revisa"}
+                              {reviewing ? t("Tanca") : t("Revisa")}
                             </button>
                           </div>
                           <p className="admin-item-meta">
-                            {item.platform}
+                            {t(item.platform)}
                             {item.priceDate ? ` · ${formatDate(item.priceDate)}` : ""}
                             {item.matchedTitle && item.matchedTitle !== item.title
-                              ? ` · Proposta: ${item.matchedTitle}`
+                              ? ` · ${t("Proposta: {title}", { title: item.matchedTitle })}`
                               : ""}
                           </p>
                           {reviewing ? (
@@ -677,17 +705,17 @@ export function AdminPanel() {
                                 <input
                                   className="input"
                                   type="text"
-                                  aria-label="Cerca un joc per assignar"
+                                  aria-label={t("Cerca un joc per assignar")}
                                   value={matchQuery}
                                   onChange={(event) => setMatchQuery(event.target.value)}
-                                  placeholder="Títol del joc"
+                                  placeholder={t("Títol del joc")}
                                 />
                                 <button
                                   type="submit"
                                   className="btn ghost"
                                   disabled={searchingMatch || matchQuery.trim().length < 2}
                                 >
-                                  {searchingMatch ? "Buscant…" : "Cerca"}
+                                  {searchingMatch ? t("Buscant…") : t("Cerca")}
                                 </button>
                               </form>
                               {matchError ? (
@@ -699,6 +727,12 @@ export function AdminPanel() {
                                 <div className="admin-match-candidates">
                                   {matchResults.map((candidate) => {
                                     const docId = candidateDocumentId(candidate);
+                                    const sourceLabel = SOURCE_LABELS[candidate.source]
+                                      ? t(SOURCE_LABELS[candidate.source])
+                                      : candidate.source;
+                                    const platformLabel = candidate.platforms[0]
+                                      ? t(candidate.platforms[0])
+                                      : candidate.platforms[0];
                                     return (
                                       <div
                                         className="admin-match-candidate"
@@ -708,9 +742,9 @@ export function AdminPanel() {
                                           <strong>{candidate.name}</strong>
                                           <p className="admin-item-meta">
                                             {[
-                                              candidate.platforms[0],
+                                              platformLabel,
                                               candidate.releaseDate?.slice(0, 4),
-                                              SOURCE_LABELS[candidate.source] ?? candidate.source,
+                                              sourceLabel,
                                             ]
                                               .filter(Boolean)
                                               .join(" · ")}
@@ -722,16 +756,16 @@ export function AdminPanel() {
                                           disabled={!docId || assigningMatchId === item.id}
                                           onClick={() => void assignMatch(item, candidate)}
                                         >
-                                          {assigningMatchId === item.id ? "Desant…" : "Assigna"}
+                                          {assigningMatchId === item.id ? t("Desant…") : t("Assigna")}
                                         </button>
                                       </div>
                                     );
                                   })}
                                 </div>
                               ) : searchingMatch ? (
-                                <p className="hint">Buscant candidats…</p>
+                                <p className="hint">{t("Buscant candidats…")}</p>
                               ) : matchQuery.trim().length >= 2 ? (
-                                <p className="hint">Sense resultats per a aquesta cerca.</p>
+                                <p className="hint">{t("Sense resultats per a aquesta cerca.")}</p>
                               ) : null}
                             </div>
                           ) : null}

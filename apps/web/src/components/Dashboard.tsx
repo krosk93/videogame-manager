@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type LibraryItem, type User, type WishlistItem } from "../api";
+import { LanguageSwitcher, useI18n } from "../i18n";
 import { AddGame } from "./AddGame";
 import { AdminPanel } from "./AdminPanel";
 import { Library } from "./Library";
@@ -15,6 +16,7 @@ interface Props {
 type View = "library" | "wishlist" | "share" | "admin";
 
 export function Dashboard({ user, onLoggedOut }: Props) {
+  const { t } = useI18n();
   const [view, setView] = useState<View>("library");
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [platformTotals, setPlatformTotals] = useState<Record<string, number>>({});
@@ -40,7 +42,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
       .catch((err) => {
         if (!cancelled) {
           setLibraryError(
-            err instanceof Error ? err.message : "No s'ha pogut carregar la biblioteca",
+            err instanceof Error ? err.message : t("No s'ha pogut carregar la biblioteca"),
           );
         }
       })
@@ -56,7 +58,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
       .catch((err) => {
         if (!cancelled) {
           setWishlistError(
-            err instanceof Error ? err.message : "No s'ha pogut carregar la llista de desitjos",
+            err instanceof Error ? err.message : t("No s'ha pogut carregar la llista de desitjos"),
           );
         }
       })
@@ -90,25 +92,27 @@ export function Dashboard({ user, onLoggedOut }: Props) {
   function handleLibraryAdded(item: LibraryItem | WishlistItem) {
     setItems((previous) => [item as LibraryItem, ...previous]);
     setLibraryError(null);
-    setNotice(`«${item.game.name}» s'ha afegit a la biblioteca.`);
+    setNotice(t("«{name}» s'ha afegit a la biblioteca.", { name: item.game.name }));
   }
 
   function handleWishlistAdded(item: LibraryItem | WishlistItem) {
     setWishlist((previous) => [item as WishlistItem, ...previous]);
     setWishlistError(null);
-    setNotice(`«${item.game.name}» s'ha afegit a la llista de desitjos.`);
+    setNotice(
+      t("«{name}» s'ha afegit a la llista de desitjos.", { name: item.game.name }),
+    );
   }
 
   async function handleDeleteLibrary(id: string) {
     await api.deleteItem(id);
     setItems((previous) => previous.filter((item) => item.id !== id));
-    setNotice("El joc s'ha eliminat de la biblioteca.");
+    setNotice(t("El joc s'ha eliminat de la biblioteca."));
   }
 
   function handleLibraryUpdated(item: LibraryItem) {
     setItems((previous) => previous.map((existing) => (existing.id === item.id ? item : existing)));
     setLibraryError(null);
-    setNotice("Els canvis s'han desat correctament.");
+    setNotice(t("Els canvis s'han desat correctament."));
   }
 
   function handleWishlistUpdated(item: WishlistItem) {
@@ -116,13 +120,13 @@ export function Dashboard({ user, onLoggedOut }: Props) {
       previous.map((existing) => (existing.id === item.id ? item : existing)),
     );
     setWishlistError(null);
-    setNotice("Els canvis s'han desat correctament.");
+    setNotice(t("Els canvis s'han desat correctament."));
   }
 
   async function handleDeleteWishlist(id: string) {
     await api.deleteWishlistItem(id);
     setWishlist((previous) => previous.filter((item) => item.id !== id));
-    setNotice("El joc s'ha tret de la llista de desitjos.");
+    setNotice(t("El joc s'ha tret de la llista de desitjos."));
   }
 
   async function handleAcquireWishlist(id: string) {
@@ -130,7 +134,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
     setWishlist((previous) => previous.filter((item) => item.id !== id));
     setItems((previous) => [res.item, ...previous]);
     setLibraryError(null);
-    setNotice(`«${res.item.game.name}» ara és a la biblioteca.`);
+    setNotice(t("«{name}» ara és a la biblioteca.", { name: res.item.game.name }));
   }
 
   async function handleMoveWishlist(id: string, platform: string) {
@@ -138,33 +142,33 @@ export function Dashboard({ user, onLoggedOut }: Props) {
     setWishlist((previous) =>
       previous.map((item) => (item.id === id ? res.item : item)),
     );
-    setNotice("La plataforma s'ha actualitzat.");
+    setNotice(t("La plataforma s'ha actualitzat."));
   }
 
-  const displayName = user.name || user.email.split("@")[0] || "Jugador";
+  const displayName = user.name || user.email.split("@")[0] || t("Jugador");
 
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
-        Salta al contingut principal
+        {t("Salta al contingut principal")}
       </a>
       <header className="topbar dashboard-topbar">
         <div className="brand">
           <LogoMark size={34} />
           <div>
             <p className="brand-title">GameShelf</p>
-            <p className="brand-subtitle">Biblioteca física i digital</p>
+            <p className="brand-subtitle">{t("Biblioteca física i digital")}</p>
           </div>
         </div>
 
-        <nav className="nav-tabs" aria-label="Seccions">
+        <nav className="nav-tabs" aria-label={t("Seccions")}>
           <button
             type="button"
             className={`nav-tab ${view === "library" ? "active" : ""}`}
             onClick={() => setView("library")}
             aria-current={view === "library" ? "page" : undefined}
           >
-            Biblioteca <span className="nav-count">{items.length}</span>
+            {t("Biblioteca")} <span className="nav-count">{items.length}</span>
           </button>
           <button
             type="button"
@@ -172,7 +176,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
             onClick={() => setView("wishlist")}
             aria-current={view === "wishlist" ? "page" : undefined}
           >
-            Desitjos <span className="nav-count">{wishlist.length}</span>
+            {t("Desitjos")} <span className="nav-count">{wishlist.length}</span>
           </button>
           <button
             type="button"
@@ -180,7 +184,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
             onClick={() => setView("share")}
             aria-current={view === "share" ? "page" : undefined}
           >
-            Compartir
+            {t("Compartir")}
           </button>
           {user.role === "admin" ? (
             <button
@@ -189,17 +193,18 @@ export function Dashboard({ user, onLoggedOut }: Props) {
               onClick={() => setView("admin")}
               aria-current={view === "admin" ? "page" : undefined}
             >
-              Admin
+              {t("Admin")}
             </button>
           ) : null}
         </nav>
 
         <div className="user-area">
+          <LanguageSwitcher />
           <span className="user-avatar" aria-hidden="true">
             {displayName.charAt(0).toUpperCase()}
           </span>
           <span className="user-name" title={user.email}>
-            Hola, {displayName}
+            {t("Hola, {name}", { name: displayName })}
           </span>
           <button
             type="button"
@@ -208,7 +213,7 @@ export function Dashboard({ user, onLoggedOut }: Props) {
             disabled={loggingOut}
             aria-busy={loggingOut}
           >
-            {loggingOut ? "Sortint…" : "Tanca sessió"}
+            {loggingOut ? t("Sortint…") : t("Tanca sessió")}
           </button>
         </div>
       </header>
@@ -249,8 +254,8 @@ export function Dashboard({ user, onLoggedOut }: Props) {
       )}
 
       <footer className="footer">
-        <span>SQLite local · LaunchBox offline + IGDB · Cau de codis de barres</span>
-        <span>Físics, digitals, desitjos i biblioteca pública</span>
+        <span>{t("SQLite local · LaunchBox offline + IGDB · Cau de codis de barres")}</span>
+        <span>{t("Físics, digitals, desitjos i biblioteca pública")}</span>
       </footer>
 
       {notice ? (
@@ -263,8 +268,8 @@ export function Dashboard({ user, onLoggedOut }: Props) {
             type="button"
             className="icon-btn toast-close"
             onClick={() => setNotice(null)}
-            aria-label="Tancar la notificació"
-            title="Tancar la notificació"
+            aria-label={t("Tancar la notificació")}
+            title={t("Tancar la notificació")}
           >
             ✕
           </button>

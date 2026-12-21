@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { canonicalizePlatform } from "@vgm/providers";
 import type { LibraryItem } from "../api";
 import { coverStyle, initials, metadataSourceInfo } from "../format";
+import { useI18n } from "../i18n";
 import {
   sortLibraryItems,
   type LibrarySortDirection,
@@ -24,6 +25,7 @@ interface Props {
 }
 
 export function Library({ items, platformTotals, loading, error, onDelete, onUpdated }: Props) {
+  const { t } = useI18n();
   const [filter, setFilter] = useState("");
   const [platformFilter, setPlatformFilter] = useState("all");
   const [sortBy, setSortBy] = useState<LibrarySortKey>("name");
@@ -91,14 +93,14 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
 
   async function handleDelete(item: LibraryItem) {
     if (deletingId) return;
-    const ok = window.confirm(`Eliminar "${item.game.name}" de la biblioteca?`);
+    const ok = window.confirm(t("Eliminar «{name}» de la biblioteca?", { name: item.game.name }));
     if (!ok) return;
     setDeletingId(item.id);
     setDeleteError(null);
     try {
       await onDelete(item.id);
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "No s'ha pogut eliminar");
+      setDeleteError(err instanceof Error ? err.message : t("No s'ha pogut eliminar"));
     } finally {
       setDeletingId(null);
     }
@@ -108,28 +110,28 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
     <section className="panel library-panel" aria-labelledby="library-title" aria-busy={loading}>
       <div className="panel-head library-head">
         <div className="panel-copy">
-          <p className="eyebrow">Col·lecció</p>
+          <p className="eyebrow">{t("Col·lecció")}</p>
           <h2 id="library-title" className="panel-title">
-            La meva biblioteca
+            {t("La meva biblioteca")}
           </h2>
-          <p className="panel-description">Cerca, filtra i gestiona tots els teus jocs.</p>
+          <p className="panel-description">{t("Cerca, filtra i gestiona tots els teus jocs.")}</p>
         </div>
-        <div className="stats" aria-label="Resum de la biblioteca">
+        <div className="stats" aria-label={t("Resum de la biblioteca")}>
           <div className="stat">
             <span className="stat-value">{stats.total}</span>
-            <span className="stat-label">jocs</span>
+            <span className="stat-label">{t("jocs")}</span>
           </div>
           <div className="stat">
             <span className="stat-value">{stats.games}</span>
-            <span className="stat-label">títols</span>
+            <span className="stat-label">{t("títols")}</span>
           </div>
           <div className="stat">
             <span className="stat-value">{stats.physical}</span>
-            <span className="stat-label">físics</span>
+            <span className="stat-label">{t("físics")}</span>
           </div>
           <div className="stat">
             <span className="stat-value">{stats.digital}</span>
-            <span className="stat-label">digitals</span>
+            <span className="stat-label">{t("digitals")}</span>
           </div>
         </div>
       </div>
@@ -145,10 +147,10 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
           <input
             className="input search-input"
             type="search"
-            placeholder="Filtrar per títol, plataforma, regió, notes o codi…"
+            placeholder={t("Filtrar per títol, plataforma, regió, notes o codi…")}
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
-            aria-label="Filtrar biblioteca"
+            aria-label={t("Filtrar biblioteca")}
           />
         </div>
         <LibrarySortControls
@@ -186,7 +188,7 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
         <>
           <div className="loading-row library-loading" role="status">
             <div className="spinner" aria-hidden="true" />
-            <span>Carregant la teva col·lecció…</span>
+            <span>{t("Carregant la teva col·lecció…")}</span>
           </div>
           <div className="items-grid" aria-hidden="true">
             {Array.from({ length: 4 }).map((_, index) => (
@@ -206,10 +208,11 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
           <div className="empty-icon" aria-hidden="true">
             🎮
           </div>
-          <h3 className="empty-title">Encara no hi ha cap joc</h3>
+          <h3 className="empty-title">{t("Encara no hi ha cap joc")}</h3>
           <p className="empty-text">
-            Afegeix el primer joc amb un codi de barres o una cerca per nom. També pots
-            completar les dades manualment si no apareix al catàleg.
+            {t(
+              "Afegeix el primer joc amb un codi de barres o una cerca per nom. També pots completar les dades manualment si no apareix al catàleg.",
+            )}
           </p>
         </div>
       ) : visible.length === 0 ? (
@@ -217,8 +220,8 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
           <div className="empty-icon" aria-hidden="true">
             ⌕
           </div>
-          <h3 className="empty-title">Cap coincidència</h3>
-          <p className="empty-text">Prova una altra cerca o una altra plataforma.</p>
+          <h3 className="empty-title">{t("Cap coincidència")}</h3>
+          <p className="empty-text">{t("Prova una altra cerca o una altra plataforma.")}</p>
           <button
             type="button"
             className="btn ghost small"
@@ -227,17 +230,17 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
               setPlatformFilter("all");
             }}
           >
-            Neteja els filtres
+            {t("Neteja els filtres")}
           </button>
         </div>
       ) : (
         <VirtualGrid
           items={visible}
           getKey={(item) => item.id}
-          ariaLabel="Jocs de la biblioteca"
+          ariaLabel={t("Jocs de la biblioteca")}
           renderItem={(item) => {
             const deleting = deletingId === item.id;
-            const meta = metadataSourceInfo(item.game.metadataSource);
+            const meta = metadataSourceInfo(item.game.metadataSource, t);
             return (
               <article
                 className={`game-card ${deleting ? "removing" : ""}`}
@@ -265,8 +268,8 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
                         className="icon-btn"
                         onClick={() => setEditing(item)}
                         disabled={Boolean(deletingId)}
-                        aria-label={`Editar ${item.game.name}`}
-                        title="Editar joc"
+                        aria-label={t("Editar {name}", { name: item.game.name })}
+                        title={t("Editar joc")}
                       >
                         ✎
                       </button>
@@ -275,8 +278,8 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
                         className="icon-btn danger"
                         onClick={() => void handleDelete(item)}
                         disabled={Boolean(deletingId)}
-                        aria-label={`Eliminar ${item.game.name}`}
-                        title="Eliminar de la biblioteca"
+                        aria-label={t("Eliminar {name}", { name: item.game.name })}
+                        title={t("Eliminar de la biblioteca")}
                       >
                         {deleting ? "…" : "✕"}
                       </button>
@@ -288,15 +291,15 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
 
                   <div className="badges">
                     <span className={`badge ${item.ownership === "physical" ? "physical" : "digital"}`}>
-                      {item.ownership === "physical" ? "Físic" : "Digital"}
+                      {t(item.ownership === "physical" ? "Físic" : "Digital")}
                     </span>
-                    <span className="badge platform">{item.platform}</span>
+                    <span className="badge platform">{t(item.platform)}</span>
                     {item.region ? <span className="badge subtle">{item.region}</span> : null}
                     {item.condition ? (
-                      <span className="badge subtle">{item.condition}</span>
+                      <span className="badge subtle">{t(item.condition)}</span>
                     ) : null}
                     {item.product?.verified ? (
-                      <span className="badge verified">Verificat</span>
+                      <span className="badge verified">{t("Verificat")}</span>
                     ) : null}
                     <span className={`badge ${meta.className}`} title={meta.title}>
                       {meta.label}
@@ -314,7 +317,9 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
                       {item.product.edition ? ` · ${item.product.edition}` : ""}
                     </p>
                   ) : (
-                    <p className="meta-line">Sense codi de barres (afegit per nom o manualment)</p>
+                    <p className="meta-line">
+                      {t("Sense codi de barres (afegit per nom o manualment)")}
+                    </p>
                   )}
 
                   {item.notes ? <p className="notes">{item.notes}</p> : null}

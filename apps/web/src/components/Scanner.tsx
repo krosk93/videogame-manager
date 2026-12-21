@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { IScannerControls } from "@zxing/browser";
 import type { DecodeHintType } from "@zxing/library";
+import { useI18n } from "../i18n";
 
 interface Props {
   id?: string;
@@ -10,12 +11,13 @@ interface Props {
   onClose: () => void;
 }
 
-const CAMERA_ERROR =
+const CAMERA_ERROR_KEY =
   "No s'ha pogut obrir la càmera. Cal permís i un context segur (HTTPS o localhost).";
 const SUCCESS_COOLDOWN_MS = 700;
 const DUPLICATE_WINDOW_MS = 3000;
 
 export function Scanner({ id, active, continuous = false, onDetected, onClose }: Props) {
+  const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const callbackRef = useRef(onDetected);
   callbackRef.current = onDetected;
@@ -36,7 +38,7 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
     let paused = false;
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError(CAMERA_ERROR);
+      setError(t(CAMERA_ERROR_KEY));
       return;
     }
 
@@ -183,7 +185,7 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
         // iOS Safari (and any browser where native BarcodeDetector fails) uses ZXing.
         await startZxingFallback();
       } catch {
-        if (!cancelled) setError(CAMERA_ERROR);
+        if (!cancelled) setError(t(CAMERA_ERROR_KEY));
       }
     }
 
@@ -205,18 +207,18 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
   if (!active) return null;
 
   return (
-    <div id={id} className="scanner" role="region" aria-label="Escàner de codis de barres">
+    <div id={id} className="scanner" role="region" aria-label={t("Escàner de codis de barres")}>
       <div className="scanner-frame">
         <video
           ref={videoRef}
           className="scanner-video"
           muted
           playsInline
-          aria-label="Vista de la càmera per escanejar codis"
+          aria-label={t("Vista de la càmera per escanejar codis")}
         />
         <span className={`scanner-status ${error ? "error" : ""}`}>
           <span aria-hidden="true" />
-          {error ? "Càmera no disponible" : "Càmera activa"}
+          {error ? t("Càmera no disponible") : t("Càmera activa")}
         </span>
         {!error ? <div className="scanner-line" aria-hidden="true" /> : null}
       </div>
@@ -227,12 +229,12 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
       ) : (
         <p className="hint">
           {continuous
-            ? "Escaneig ràpid actiu: apunta la càmera al següent codi sense tancar-la."
-            : "Apunta la càmera al codi de barres de la caixa i mantén-lo dins el marc."}
+            ? t("Escaneig ràpid actiu: apunta la càmera al següent codi sense tancar-la.")
+            : t("Apunta la càmera al codi de barres de la caixa i mantén-lo dins el marc.")}
         </p>
       )}
       <button type="button" className="btn ghost" onClick={onClose}>
-        Tancar escàner
+        {t("Tancar escàner")}
       </button>
     </div>
   );

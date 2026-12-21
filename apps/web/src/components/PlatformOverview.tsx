@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import { coveragePercent, type PlatformStat } from "../platformStats";
 
 interface Props {
@@ -8,23 +9,24 @@ interface Props {
 }
 
 export function PlatformOverview({ stats, active, totalItems, onSelect }: Props) {
+  const { t } = useI18n();
   const activeStat = active === "all" ? null : stats.find((stat) => stat.platform === active);
   const percent = activeStat ? coveragePercent(activeStat) : null;
 
   return (
-    <div className="platform-overview" aria-label="Biblioteca per plataforma">
+    <div className="platform-overview" aria-label={t("Biblioteca per plataforma")}>
       <div className="platform-overview-head">
-        <span className="label">Per plataforma</span>
-        <span className="hint">Títols: teus / total LaunchBox</span>
+        <span className="label">{t("Per plataforma")}</span>
+        <span className="hint">{t("Títols: teus / total LaunchBox")}</span>
       </div>
-      <div className="chip-row" role="group" aria-label="Filtrar per plataforma">
+      <div className="chip-row" role="group" aria-label={t("Filtrar per plataforma")}>
         <button
           type="button"
           aria-pressed={active === "all"}
           className={`chip ${active === "all" ? "active" : ""}`}
           onClick={() => onSelect("all")}
         >
-          Totes <span className="chip-count">{totalItems}</span>
+          {t("Totes")} <span className="chip-count">{totalItems}</span>
         </button>
         {stats.map((stat) => {
           const count =
@@ -33,8 +35,13 @@ export function PlatformOverview({ stats, active, totalItems, onSelect }: Props)
               : `${stat.ownedTitles}`;
           const title =
             stat.totalTitles !== null
-              ? `${stat.ownedTitles} de ${stat.totalTitles} títols segons LaunchBox`
-              : `${stat.ownedTitles} títols · total de LaunchBox no disponible`;
+              ? t("{owned} de {total} títols segons LaunchBox", {
+                  owned: stat.ownedTitles,
+                  total: stat.totalTitles,
+                })
+              : t("{owned} títols · total de LaunchBox no disponible", {
+                  owned: stat.ownedTitles,
+                });
           return (
             <button
               key={stat.platform}
@@ -44,7 +51,7 @@ export function PlatformOverview({ stats, active, totalItems, onSelect }: Props)
               title={title}
               onClick={() => onSelect(stat.platform)}
             >
-              {stat.platform} <span className="chip-count">{count}</span>
+              {t(stat.platform)} <span className="chip-count">{count}</span>
             </button>
           );
         })}
@@ -52,18 +59,23 @@ export function PlatformOverview({ stats, active, totalItems, onSelect }: Props)
       {activeStat ? (
         <div className="platform-coverage" role="status">
           <div className="platform-coverage-head">
-            <strong>{activeStat.platform}</strong>
+            <strong>{t(activeStat.platform)}</strong>
             <span>
               {activeStat.totalTitles !== null
-                ? `${activeStat.ownedTitles} de ${activeStat.totalTitles} títols segons LaunchBox`
-                : `${activeStat.ownedTitles} títols · LaunchBox no en té el total`}
+                ? t("{owned} de {total} títols segons LaunchBox", {
+                    owned: activeStat.ownedTitles,
+                    total: activeStat.totalTitles,
+                  })
+                : t("{owned} títols · LaunchBox no en té el total", {
+                    owned: activeStat.ownedTitles,
+                  })}
             </span>
           </div>
           {percent !== null ? (
             <div
               className="coverage-bar"
               role="progressbar"
-              aria-label={`Cobertura de ${activeStat.platform}`}
+              aria-label={t("Cobertura de {platform}", { platform: t(activeStat.platform) })}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(percent)}

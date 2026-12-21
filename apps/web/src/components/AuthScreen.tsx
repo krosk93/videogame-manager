@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type RegistrationMode, type User } from "../api";
+import { LanguageSwitcher, useI18n } from "../i18n";
 import { LogoMark } from "./Logo";
 
 interface Props {
@@ -15,6 +16,7 @@ export function AuthScreen({
   initialRegister = false,
   initialInviteToken = null,
 }: Props) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<Mode>(
     initialInviteToken || initialRegister ? "register" : "login",
   );
@@ -71,7 +73,7 @@ export function AuthScreen({
             });
       onAuthenticated(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No s'ha pogut completar l'operació");
+      setError(err instanceof Error ? err.message : t("No s'ha pogut completar l'operació"));
     } finally {
       setSubmitting(false);
     }
@@ -79,30 +81,34 @@ export function AuthScreen({
 
   return (
     <main className="auth-shell">
+      <LanguageSwitcher floating />
       <section className="auth-intro" aria-labelledby="auth-title">
         <div className="auth-brand">
           <div className="brand-mark">
             <LogoMark size={48} />
           </div>
           <div>
-            <p className="eyebrow">Biblioteca unificada</p>
+            <p className="eyebrow">{t("Biblioteca unificada")}</p>
             <h1 id="auth-title" className="auth-title">
               GameShelf
             </h1>
             <p className="auth-sub">
-              Físics i digitals, totes les plataformes, una sola prestatgeria.
+              {t("Físics i digitals, totes les plataformes, una sola prestatgeria.")}
             </p>
           </div>
         </div>
 
-        <ul className="auth-features" aria-label="Què pots fer amb GameShelf">
+        <ul
+          className="auth-features"
+          aria-label={t("Què pots fer amb GameShelf")}
+        >
           <li>
             <span className="feature-check" aria-hidden="true">
               ✓
             </span>
             <span>
-              <strong>Troba els teus jocs</strong>
-              <small>Cerca per codi de barres o per nom.</small>
+              <strong>{t("Troba els teus jocs")}</strong>
+              <small>{t("Cerca per codi de barres o per nom.")}</small>
             </span>
           </li>
           <li>
@@ -110,8 +116,8 @@ export function AuthScreen({
               ✓
             </span>
             <span>
-              <strong>Ordena la col·lecció</strong>
-              <small>Filtra per plataforma, format i condició.</small>
+              <strong>{t("Ordena la col·lecció")}</strong>
+              <small>{t("Filtra per plataforma, format i condició.")}</small>
             </span>
           </li>
           <li>
@@ -119,8 +125,8 @@ export function AuthScreen({
               ✓
             </span>
             <span>
-              <strong>Comparteix a la teva manera</strong>
-              <small>La biblioteca és privada fins que la facis pública.</small>
+              <strong>{t("Comparteix a la teva manera")}</strong>
+              <small>{t("La biblioteca és privada fins que la facis pública.")}</small>
             </span>
           </li>
         </ul>
@@ -128,18 +134,18 @@ export function AuthScreen({
 
       <section className="auth-card" aria-labelledby="auth-card-title">
         <div className="auth-card-head">
-          <p className="eyebrow">El teu espai</p>
+          <p className="eyebrow">{t("El teu espai")}</p>
           <h2 id="auth-card-title">
-            {mode === "login" ? "Benvingut de nou" : "Comença la teva col·lecció"}
+            {mode === "login" ? t("Benvingut de nou") : t("Comença la teva col·lecció")}
           </h2>
           <p>
             {mode === "login"
-              ? "Entra per continuar gestionant la teva biblioteca."
-              : "Crea un compte per guardar i organitzar els teus jocs."}
+              ? t("Entra per continuar gestionant la teva biblioteca.")
+              : t("Crea un compte per guardar i organitzar els teus jocs.")}
           </p>
         </div>
 
-        <div className="segmented" role="tablist" aria-label="Autenticació">
+        <div className="segmented" role="tablist" aria-label={t("Autenticació")}>
           <button
             id="auth-login-tab"
             type="button"
@@ -149,7 +155,7 @@ export function AuthScreen({
             className={`segment ${mode === "login" ? "active" : ""}`}
             onClick={() => switchMode("login")}
           >
-            Inicia sessió
+            {t("Inicia sessió")}
           </button>
           <button
             id="auth-register-tab"
@@ -160,15 +166,15 @@ export function AuthScreen({
             className={`segment ${mode === "register" ? "active" : ""}`}
             onClick={() => switchMode("register")}
             disabled={!registrationLoaded || registrationClosed}
-            title={registrationClosed ? "El registre està tancat" : undefined}
+            title={registrationClosed ? t("El registre està tancat") : undefined}
           >
-            Crea un compte
+            {t("Crea un compte")}
           </button>
         </div>
 
         {registrationClosed ? (
           <p className="hint" role="status">
-            El registre de nous comptes està tancat en aquest moment.
+            {t("El registre de nous comptes està tancat en aquest moment.")}
           </p>
         ) : null}
 
@@ -182,7 +188,7 @@ export function AuthScreen({
             {mode === "register" && registrationMode === "invite" ? (
               <div className="field">
                 <label className="label" htmlFor="auth-invite">
-                  Codi d'invitació
+                  {t("Codi d'invitació")}
                 </label>
                 <input
                   id="auth-invite"
@@ -191,13 +197,12 @@ export function AuthScreen({
                   autoComplete="off"
                   spellCheck={false}
                   required
-                  placeholder="Enganxa aquí el codi de la invitació"
+                  placeholder={t("Enganxa aquí el codi de la invitació")}
                   value={invite}
                   onChange={(event) => setInvite(event.target.value)}
                 />
                 <p className="hint">
-                  El registre és només per invitació. Cada enllaç només es pot fer servir
-                  un cop.
+                  {t("El registre és només per invitació. Cada enllaç només es pot fer servir un cop.")}
                 </p>
               </div>
             ) : null}
@@ -205,14 +210,14 @@ export function AuthScreen({
             {mode === "register" ? (
               <div className="field">
                 <label className="label" htmlFor="auth-name">
-                  Nom
+                  {t("Nom")}
                 </label>
                 <input
                   id="auth-name"
                   className="input"
                   type="text"
                   autoComplete="name"
-                  placeholder="Com vols que et diguem?"
+                  placeholder={t("Com vols que et diguem?")}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                   maxLength={80}
@@ -222,7 +227,7 @@ export function AuthScreen({
 
             <div className="field">
               <label className="label" htmlFor="auth-email">
-                Correu electrònic
+                {t("Correu electrònic")}
               </label>
               <input
                 id="auth-email"
@@ -230,7 +235,7 @@ export function AuthScreen({
                 type="email"
                 autoComplete="email"
                 required
-                placeholder="tu@exemple.com"
+                placeholder={t("tu@exemple.com")}
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
               />
@@ -238,7 +243,7 @@ export function AuthScreen({
 
             <div className="field">
               <label className="label" htmlFor="auth-password">
-                Contrasenya
+                {t("Contrasenya")}
               </label>
               <input
                 id="auth-password"
@@ -247,7 +252,7 @@ export function AuthScreen({
                 autoComplete={mode === "login" ? "current-password" : "new-password"}
                 required
                 minLength={mode === "register" ? 8 : undefined}
-                placeholder={mode === "register" ? "Mínim 8 caràcters" : "La teva contrasenya"}
+                placeholder={mode === "register" ? t("Mínim 8 caràcters") : t("La teva contrasenya")}
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
               />
@@ -267,18 +272,16 @@ export function AuthScreen({
             >
               {submitting ? <span className="button-spinner" aria-hidden="true" /> : null}
               {submitting
-                ? "Un moment…"
+                ? t("Un moment…")
                 : mode === "login"
-                  ? "Entra a la biblioteca"
-                  : "Crea el compte"}
+                  ? t("Entra a la biblioteca")
+                  : t("Crea el compte")}
             </button>
           </form>
         </div>
 
         <p className="auth-foot">
-          Cada usuari té la seva pròpia biblioteca. Les dades del catàleg (codis de barres,
-          jocs) es comparteixen i es guarden a SQLite per evitar crides repetides a APIs
-          externes.
+          {t("Cada usuari té la seva pròpia biblioteca. Les dades del catàleg (codis de barres, jocs) es comparteixen i es guarden a SQLite per evitar crides repetides a APIs externes.")}
         </p>
       </section>
     </main>

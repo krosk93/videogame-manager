@@ -9,6 +9,7 @@ import {
 } from "../api";
 import { CONDITIONS, PLATFORMS, REGIONS } from "../constants";
 import { metadataSourceInfo } from "../format";
+import { useI18n } from "../i18n";
 
 type EditMode = "library" | "wishlist";
 
@@ -27,6 +28,7 @@ const STATUS_OPTIONS: Array<{ value: ItemStatus; label: string }> = [
 ];
 
 export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
+  const { t } = useI18n();
   const libraryItem = mode === "library" ? (item as LibraryItem) : null;
   const [title, setTitle] = useState(item.game.name);
   const [platform, setPlatform] = useState(
@@ -90,7 +92,7 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
     event.preventDefault();
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
-      setError("El títol no pot ser buit.");
+      setError(t("El títol no pot ser buit."));
       return;
     }
 
@@ -119,13 +121,13 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No s'ha pogut desar el joc");
+      setError(err instanceof Error ? err.message : t("No s'ha pogut desar el joc"));
     } finally {
       setSaving(false);
     }
   }
 
-  const meta = metadataSourceInfo(item.game.metadataSource);
+  const meta = metadataSourceInfo(item.game.metadataSource, t);
   const conditionOptions =
     condition && !CONDITIONS.includes(condition) ? [condition, ...CONDITIONS] : CONDITIONS;
 
@@ -147,16 +149,16 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
       >
         <div className="modal-head">
           <div>
-            <p className="eyebrow">Editar</p>
-            <h2 id="edit-game-title">Editar joc</h2>
+            <p className="eyebrow">{t("Editar")}</p>
+            <h2 id="edit-game-title">{t("Editar joc")}</h2>
           </div>
           <button
             type="button"
             className="icon-btn"
             onClick={onClose}
             disabled={saving}
-            aria-label="Tancar"
-            title="Tancar"
+            aria-label={t("Tancar")}
+            title={t("Tancar")}
           >
             ✕
           </button>
@@ -166,7 +168,7 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
           <div className="form-grid">
             <div className="field span-2">
               <label className="label" htmlFor="edit-title">
-                Títol *
+                {t("Títol *")}
               </label>
               <input
                 id="edit-title"
@@ -183,7 +185,7 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
 
             <div className="field">
               <label className="label" htmlFor="edit-platform">
-                Plataforma
+                {t("Plataforma")}
               </label>
               <input
                 id="edit-platform"
@@ -205,7 +207,7 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
               <>
                 <div className="field">
                   <label className="label" htmlFor="edit-ownership">
-                    Format
+                    {t("Format")}
                   </label>
                   <select
                     id="edit-ownership"
@@ -214,13 +216,13 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
                     onChange={(event) => setOwnership(event.target.value as Ownership)}
                     disabled={saving}
                   >
-                    <option value="physical">Físic</option>
-                    <option value="digital">Digital</option>
+                    <option value="physical">{t("Físic")}</option>
+                    <option value="digital">{t("Digital")}</option>
                   </select>
                 </div>
                 <div className="field">
                   <label className="label" htmlFor="edit-status">
-                    Estat
+                    {t("Estat")}
                   </label>
                   <select
                     id="edit-status"
@@ -231,14 +233,14 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
                   >
                     {STATUS_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {t(option.label)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div className="field">
                   <label className="label" htmlFor="edit-condition">
-                    Condició
+                    {t("Condició")}
                   </label>
                   <select
                     id="edit-condition"
@@ -247,10 +249,10 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
                     onChange={(event) => setCondition(event.target.value)}
                     disabled={saving}
                   >
-                    <option value="">No especificada</option>
+                    <option value="">{t("No especificada")}</option>
                     {conditionOptions.map((option) => (
                       <option key={option} value={option}>
-                        {option}
+                        {t(option)}
                       </option>
                     ))}
                   </select>
@@ -258,14 +260,14 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
                 {ownership === "physical" ? (
                   <div className="field">
                     <label className="label" htmlFor="edit-region">
-                      Regió
+                      {t("Regió")}
                     </label>
                     <input
                       id="edit-region"
                       className="input"
                       type="text"
                       list="edit-region-options"
-                      placeholder="PAL ES, US, JP…"
+                      placeholder={t("PAL ES, US, JP…")}
                       value={region}
                       onChange={(event) => setRegion(event.target.value)}
                       disabled={saving}
@@ -282,13 +284,13 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
 
             <div className="field span-2">
               <label className="label" htmlFor="edit-notes">
-                Notes
+                {t("Notes")}
               </label>
               <input
                 id="edit-notes"
                 className="input"
                 type="text"
-                placeholder="Opcional"
+                placeholder={t("Opcional")}
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
                 disabled={saving}
@@ -301,8 +303,8 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
               {meta.label}
             </span>
             <span>
-              En desar es tornarà a cercar el títol a <strong>LaunchBox</strong> i, si no hi
-              és, a <strong>IGDB</strong>.
+              {t("En desar es tornarà a cercar el títol a")} <strong>LaunchBox</strong>{" "}
+              {t("i, si no hi és, a")} <strong>IGDB</strong>.
             </span>
           </div>
 
@@ -314,11 +316,11 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
 
           <div className="modal-actions">
             <button type="button" className="btn ghost" onClick={onClose} disabled={saving}>
-              Cancel·lar
+              {t("Cancel·lar")}
             </button>
             <button type="submit" className="btn primary" disabled={saving} aria-busy={saving}>
               {saving ? <span className="button-spinner" aria-hidden="true" /> : null}
-              {saving ? "Desant i cercant…" : "Desa i torna a cercar"}
+              {saving ? t("Desant i cercant…") : t("Desa i torna a cercar")}
             </button>
           </div>
         </form>
