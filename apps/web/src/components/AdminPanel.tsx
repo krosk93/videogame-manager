@@ -11,6 +11,8 @@ import {
   type RegistrationMode,
 } from "../api";
 import { useI18n } from "../i18n";
+import { IconCheck, IconCopy, IconEdit } from "./Icons";
+import { ConfirmDialog, InlineLoading, PageHeader } from "./ui";
 
 const MODE_LABELS: Record<RegistrationMode, string> = {
   open: "Obert",
@@ -63,11 +65,13 @@ export function AdminPanel() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [regError, setRegError] = useState<string | null>(null);
   const [regNotice, setRegNotice] = useState<string | null>(null);
+  const [pendingInvitation, setPendingInvitation] = useState<Invitation | null>(null);
 
   const [priceSummary, setPriceSummary] = useState<PriceSummary | null>(null);
   const [priceFile, setPriceFile] = useState<File | null>(null);
   const [uploadingPrices, setUploadingPrices] = useState(false);
   const [clearingPrices, setClearingPrices] = useState(false);
+  const [confirmingClear, setConfirmingClear] = useState(false);
   const [importResult, setImportResult] = useState<PriceImportResult | null>(null);
   const [priceError, setPriceError] = useState<string | null>(null);
   const [priceNotice, setPriceNotice] = useState<string | null>(null);
@@ -109,6 +113,7 @@ export function AdminPanel() {
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -156,13 +161,17 @@ export function AdminPanel() {
     }
   }
 
-  async function handleRevokeInvitation(invitation: Invitation) {
-    setRevokingId(invitation.id);
+  async function handleRevokeInvitation() {
+    if (!pendingInvitation || revokingId) return;
+    setRevokingId(pendingInvitation.id);
     setRegError(null);
     setRegNotice(null);
     try {
-      await api.deleteInvitation(invitation.id);
-      setInvitations((previous) => previous.filter((item) => item.id !== invitation.id));
+      await api.deleteInvitation(pendingInvitation.id);
+      setInvitations((previous) =>
+        previous.filter((item) => item.id !== pendingInvitation.id),
+      );
+      setPendingInvitation(null);
       setRegNotice(t("Invitació eliminada."));
     } catch (err) {
       setRegError(err instanceof Error ? err.message : t("No s'ha pogut eliminar la invitació"));
@@ -213,24 +222,20 @@ export function AdminPanel() {
   }
 
   async function handleClearPrices() {
-    if (
-      !window.confirm(
-        t(
-          "Segur que vols esborrar tots els preus CSV? Les valoracions quedaran desactivades fins que tornis a pujar un fitxer.",
-        ),
-      )
-    ) {
-      return;
-    }
+    if (clearingPrices) return;
     setClearingPrices(true);
     setPriceError(null);
     setPriceNotice(null);
     try {
       const res = await api.clearPrices();
       setPriceSummary(res.summary);
-      setPriceMatches({ items: [], counts: { exact: 0, alias: 0, fuzzy: 0, manual: 0, unmatched: 0 } });
+      setPriceMatches({
+        items: [],
+        counts: { exact: 0, alias: 0, fuzzy: 0, manual: 0, unmatched: 0 },
+      });
       setImportResult(null);
       setReviewingId(null);
+      setConfirmingClear(false);
       setPriceNotice(t("S'han esborrat tots els preus CSV."));
     } catch (err) {
       setPriceError(err instanceof Error ? err.message : t("No s'han pogut esborrar els preus"));
@@ -312,36 +317,52 @@ export function AdminPanel() {
   }
 
   return (
-    <div className="admin-stack">
+    <section className="page-section admin-page" aria-labelledby="admin-title">
+      <PageHeader
+        eyebrow={t("Administració")}
+        title={t("Panell d'administració")}
+        titleId="admin-title"
+        description={t(
+          "Registre, invitacions, preus CSV i revisió de coincidències en un sol lloc.",
+        )}
+      />
+
+      <nav className="admin-nav" aria-label={t("Seccions d'administració")}>
+        <a href="#admin-registration">{t("Registre i invitacions")}</a>
+        <a href="#admin-prices">{t("Preus CSV")}</a>
+        <a href="#admin-matches">{t("Revisió de coincidències")}</a>
+      </nav>
+
       {loadError ? (
         <div className="error-banner" role="alert">
           {loadError}
         </div>
       ) : null}
 
-      <section className="panel" aria-labelledby="admin-registration-title">
-        <div className="panel-head">
-          <div className="panel-copy">
-            <p className="eyebrow">{t("Administració")}</p>
-            <h2 id="admin-registration-title" className="panel-title">
-              {t("Registre i invitacions")}
-            </h2>
-            <p className="panel-description">
-              {t(
-                "Controla qui pot crear un compte: obert, només amb invitació d'un sol ús o tancat.",
-              )}
-            </p>
-          </div>
-        </div>
+      {loading ? (
+        <InlineLoading label={t("Carregant l'administració…")} />
+      ) : (
+        <div className="admin-stack">
+          <section
+            id="admin-registration"
+            className="panel admin-section-card"
+            aria-labelledby="admin-registration-title"
+          >
+            <div className="section-head">
+              <div>
+                <p className="page-eyebrow">{t("Registre")}</p>
+                <h2 id="admin-registration-title" className="section-title">
+                  {t("Registre i invitacions")}
+                </h2>
+                <p className="page-description">
+                  {t(
+                    "Controla qui pot crear un compte: obert, només amb invitació d'un sol ús o tancat.",
+                  )}
+                </p>
+              </div>
+            </div>
 
-        {loading ? (
-          <div className="loading-row" role="status">
-            <div className="spinner" aria-hidden="true" />
-            <span>{t("Carregant l'administració…")}</span>
-          </div>
-        ) : (
-          <>
-            <div className="admin-section">
+            <div className="admin-subsection">
               <div className="field">
                 <label className="label" htmlFor="admin-registration-mode">
                   {t("Mode de registre")}
@@ -369,10 +390,10 @@ export function AdminPanel() {
               <div className="result-actions">
                 <button
                   type="button"
-                  className="btn primary"
+                  className="btn btn-primary"
                   onClick={() => void handleSaveMode()}
                   disabled={savingMode || registrationMode === savedMode}
-                  aria-busy={savingMode}
+                  aria-busy={savingMode || undefined}
                 >
                   {savingMode ? <span className="button-spinner" aria-hidden="true" /> : null}
                   {savingMode ? t("Desant…") : t("Desa el mode")}
@@ -380,7 +401,7 @@ export function AdminPanel() {
               </div>
             </div>
 
-            <div className="admin-section">
+            <div className="admin-subsection">
               <div>
                 <h3 className="admin-section-title">{t("Invitacions")}</h3>
                 <p className="hint">
@@ -390,7 +411,7 @@ export function AdminPanel() {
                 </p>
               </div>
 
-              <form className="admin-invite-form" onSubmit={handleCreateInvitation}>
+              <form className="inline-form" onSubmit={handleCreateInvitation}>
                 <input
                   className="input"
                   type="text"
@@ -402,13 +423,11 @@ export function AdminPanel() {
                 />
                 <button
                   type="submit"
-                  className="btn primary"
+                  className="btn btn-primary"
                   disabled={creatingInvitation}
-                  aria-busy={creatingInvitation}
+                  aria-busy={creatingInvitation || undefined}
                 >
-                  {creatingInvitation ? (
-                    <span className="button-spinner" aria-hidden="true" />
-                  ) : null}
+                  {creatingInvitation ? <span className="button-spinner" aria-hidden="true" /> : null}
                   {creatingInvitation ? t("Creant…") : t("Genera una invitació")}
                 </button>
               </form>
@@ -422,16 +441,16 @@ export function AdminPanel() {
                     return (
                       <article className="admin-item" key={invitation.id}>
                         <div className="admin-item-head">
-                          <div className="result-actions">
-                            <span className={`badge ${active ? "physical" : "subtle"}`}>
+                          <div className="inline-badges">
+                            <span className={`badge ${active ? "badge--success" : "badge--muted"}`}>
                               {active ? t("Activa") : t("Utilitzada")}
                             </span>
                             {invitation.note ? <strong>{invitation.note}</strong> : null}
                           </div>
                           <button
                             type="button"
-                            className="btn ghost small"
-                            onClick={() => void handleRevokeInvitation(invitation)}
+                            className="btn btn-ghost btn-small"
+                            onClick={() => setPendingInvitation(invitation)}
                             disabled={revokingId === invitation.id}
                           >
                             {revokingId === invitation.id
@@ -466,9 +485,14 @@ export function AdminPanel() {
                             />
                             <button
                               type="button"
-                              className={`btn ghost ${copiedId === invitation.id ? "copied" : ""}`}
+                              className={`btn btn-secondary btn-small ${copiedId === invitation.id ? "is-copied" : ""}`}
                               onClick={() => void copyInvitation(invitation)}
                             >
+                              {copiedId === invitation.id ? (
+                                <IconCheck size={15} />
+                              ) : (
+                                <IconCopy size={15} />
+                              )}
                               {copiedId === invitation.id ? t("Copiat!") : t("Copiar")}
                             </button>
                           </div>
@@ -487,53 +511,45 @@ export function AdminPanel() {
             ) : null}
             {regNotice ? (
               <div className="success-banner" role="status">
+                <IconCheck size={16} />
                 {regNotice}
               </div>
             ) : null}
-          </>
-        )}
-      </section>
+          </section>
 
-      <section className="panel" aria-labelledby="admin-prices-title">
-        <div className="panel-head">
-          <div className="panel-copy">
-            <p className="eyebrow">{t("Valoració")}</p>
-            <h2 id="admin-prices-title" className="panel-title">
-              {t("Preus CSV")}
-            </h2>
-            <p className="panel-description">
-              {t(
-                "Puja un fitxer de preus per calcular la valoració aproximada de les biblioteques físiques.",
-              )}
-            </p>
-          </div>
-        </div>
+          <section id="admin-prices" className="panel admin-section-card" aria-labelledby="admin-prices-title">
+            <div className="section-head">
+              <div>
+                <p className="page-eyebrow">{t("Valoració")}</p>
+                <h2 id="admin-prices-title" className="section-title">
+                  {t("Preus CSV")}
+                </h2>
+                <p className="page-description">
+                  {t(
+                    "Puja un fitxer de preus per calcular la valoració aproximada de les biblioteques físiques.",
+                  )}
+                </p>
+              </div>
+            </div>
 
-        {loading ? (
-          <div className="loading-row" role="status">
-            <div className="spinner" aria-hidden="true" />
-            <span>{t("Carregant els preus…")}</span>
-          </div>
-        ) : (
-          <>
             {priceSummary ? (
-              <div className="admin-section">
-                <div className="admin-stats">
-                  <div className="stat">
+              <div className="admin-summary">
+                <div className="stats-grid">
+                  <div className="stat-card">
                     <span className="stat-value">{priceSummary.count}</span>
-                    <span className="source-line">{t("preus")}</span>
+                    <span className="stat-label">{t("preus")}</span>
                   </div>
-                  <div className="stat">
+                  <div className="stat-card">
                     <span className="stat-value">{priceSummary.platforms.length}</span>
-                    <span className="source-line">{t("plataformes")}</span>
+                    <span className="stat-label">{t("plataformes")}</span>
                   </div>
-                  <div className="stat">
-                    <span className="stat-value">
+                  <div className="stat-card">
+                    <span className="stat-value stat-value--small">
                       {priceSummary.latestPriceDate
                         ? formatDate(priceSummary.latestPriceDate)
                         : "—"}
                     </span>
-                    <span className="source-line">{t("data dels preus")}</span>
+                    <span className="stat-label">{t("data dels preus")}</span>
                   </div>
                 </div>
                 {priceSummary.platforms.length > 0 ? (
@@ -558,14 +574,14 @@ export function AdminPanel() {
               </div>
             ) : null}
 
-            <div className="admin-section">
+            <div className="admin-subsection">
               <div className="field">
                 <label className="label" htmlFor="admin-price-file">
                   {t("Fitxer CSV de preus")}
                 </label>
                 <input
                   id="admin-price-file"
-                  className="admin-file-input"
+                  className="file-input"
                   type="file"
                   accept=".csv,text/csv"
                   onChange={(event) => {
@@ -588,24 +604,20 @@ export function AdminPanel() {
               <div className="result-actions">
                 <button
                   type="button"
-                  className="btn primary"
+                  className="btn btn-primary"
                   onClick={() => void handleUploadPrices()}
                   disabled={!priceFile || uploadingPrices}
-                  aria-busy={uploadingPrices}
+                  aria-busy={uploadingPrices || undefined}
                 >
-                  {uploadingPrices ? (
-                    <span className="button-spinner" aria-hidden="true" />
-                  ) : null}
+                  {uploadingPrices ? <span className="button-spinner" aria-hidden="true" /> : null}
                   {uploadingPrices ? t("Important…") : t("Importa els preus")}
                 </button>
                 <button
                   type="button"
-                  className="btn ghost"
-                  onClick={() => void handleClearPrices()}
-                  disabled={
-                    clearingPrices || !priceSummary || priceSummary.count === 0
-                  }
-                  aria-busy={clearingPrices}
+                  className="btn btn-danger-outline"
+                  onClick={() => setConfirmingClear(true)}
+                  disabled={clearingPrices || !priceSummary || priceSummary.count === 0}
+                  aria-busy={clearingPrices || undefined}
                 >
                   {clearingPrices ? t("Esborrant…") : t("Esborra tots els preus")}
                 </button>
@@ -613,7 +625,7 @@ export function AdminPanel() {
             </div>
 
             {importResult && importResult.errors.length > 0 ? (
-              <div className="error-banner" role="alert">
+              <div className="error-banner error-banner--stacked" role="alert">
                 <strong>{t("Files ignorades:")}</strong>
                 <ul className="admin-error-list">
                   {importResult.errors.slice(0, 8).map((item, index) => (
@@ -635,33 +647,63 @@ export function AdminPanel() {
               </div>
             ) : null}
 
+            {priceError ? (
+              <div className="error-banner" role="alert">
+                {priceError}
+              </div>
+            ) : null}
+            {priceNotice ? (
+              <div className="success-banner" role="status">
+                <IconCheck size={16} />
+                {priceNotice}
+              </div>
+            ) : null}
+          </section>
+
+          <section
+            id="admin-matches"
+            className="panel admin-section-card"
+            aria-labelledby="admin-matches-title"
+          >
+            <div className="section-head">
+              <div>
+                <p className="page-eyebrow">{t("Preus CSV")}</p>
+                <h2 id="admin-matches-title" className="section-title">
+                  {t("Coincidències de preus")}
+                </h2>
+                <p className="page-description">
+                  {t(
+                    "Els títols del CSV es comparen amb el catàleg mitjançant cerca fuzzy (FTS5 trigram + similitud). Revisa les coincidències dubtoses o sense coincidència i assigna'ls el joc correcte: es desarà com a àlies per a futures importacions.",
+                  )}
+                </p>
+              </div>
+            </div>
+
             {priceMatches ? (
-              <div className="admin-section">
-                <div>
-                  <h3 className="admin-section-title">{t("Coincidències de preus")}</h3>
-                  <p className="hint">
-                    {t(
-                      "Els títols del CSV es comparen amb el catàleg mitjançant cerca fuzzy (FTS5 trigram + similitud). Revisa les coincidències dubtoses o sense coincidència i assigna'ls el joc correcte: es desarà com a àlies per a futures importacions.",
-                    )}
-                  </p>
-                </div>
-                <div className="admin-stats">
+              <>
+                <div className="stats-grid stats-grid--compact">
                   {(["exact", "alias", "fuzzy", "manual", "unmatched"] as PriceMatchStatus[]).map(
                     (status) => (
-                      <div className="stat" key={status}>
+                      <div className="stat-card" key={status}>
                         <span className="stat-value">{priceMatches.counts[status] ?? 0}</span>
-                        <span className="source-line">{t(MATCH_LABELS[status])}</span>
+                        <span className="stat-label">{t(MATCH_LABELS[status])}</span>
                       </div>
                     ),
                   )}
                 </div>
 
                 {priceMatches.items.length === 0 ? (
-                  <p className="hint">
-                    {t(
-                      "No hi ha cap coincidència pendent de revisar. Totes les files tenen una coincidència exacta, per àlies o manual.",
-                    )}
-                  </p>
+                  <div className="empty-state empty-state--compact">
+                    <div className="empty-icon">
+                      <IconCheck size={26} />
+                    </div>
+                    <h3 className="empty-title">{t("Cap coincidència pendent")}</h3>
+                    <p className="empty-text">
+                      {t(
+                        "No hi ha cap coincidència pendent de revisar. Totes les files tenen una coincidència exacta, per àlies o manual.",
+                      )}
+                    </p>
+                  </div>
                 ) : (
                   <div className="admin-list">
                     {priceMatches.items.map((item) => {
@@ -670,10 +712,10 @@ export function AdminPanel() {
                       return (
                         <article className="admin-item" key={item.id}>
                           <div className="admin-item-head">
-                            <div className="result-actions">
+                            <div className="inline-badges">
                               <span
                                 className={`badge ${
-                                  item.matchStatus === "unmatched" ? "subtle" : "physical"
+                                  item.matchStatus === "unmatched" ? "badge--muted" : "badge--highlight"
                                 }`}
                               >
                                 {item.matchStatus === "unmatched"
@@ -686,9 +728,10 @@ export function AdminPanel() {
                             </div>
                             <button
                               type="button"
-                              className="btn ghost small"
+                              className="btn btn-ghost btn-small"
                               onClick={() => startReview(item)}
                             >
+                              <IconEdit size={15} />
                               {reviewing ? t("Tanca") : t("Revisa")}
                             </button>
                           </div>
@@ -701,7 +744,7 @@ export function AdminPanel() {
                           </p>
                           {reviewing ? (
                             <div className="admin-match-review">
-                              <form className="admin-invite-form" onSubmit={handleMatchSearchSubmit}>
+                              <form className="inline-form" onSubmit={handleMatchSearchSubmit}>
                                 <input
                                   className="input"
                                   type="text"
@@ -712,7 +755,7 @@ export function AdminPanel() {
                                 />
                                 <button
                                   type="submit"
-                                  className="btn ghost"
+                                  className="btn btn-secondary btn-small"
                                   disabled={searchingMatch || matchQuery.trim().length < 2}
                                 >
                                   {searchingMatch ? t("Buscant…") : t("Cerca")}
@@ -752,11 +795,15 @@ export function AdminPanel() {
                                         </div>
                                         <button
                                           type="button"
-                                          className="btn primary small"
-                                          disabled={!docId || assigningMatchId === item.id}
+                                          className="btn btn-primary btn-small"
+                                          disabled={
+                                            !docId || assigningMatchId === item.id
+                                          }
                                           onClick={() => void assignMatch(item, candidate)}
                                         >
-                                          {assigningMatchId === item.id ? t("Desant…") : t("Assigna")}
+                                          {assigningMatchId === item.id
+                                            ? t("Desant…")
+                                            : t("Assigna")}
                                         </button>
                                       </div>
                                     );
@@ -774,22 +821,51 @@ export function AdminPanel() {
                     })}
                   </div>
                 )}
-              </div>
-            ) : null}
+              </>
+            ) : (
+              <InlineLoading label={t("Carregant els preus…")} />
+            )}
+          </section>
+        </div>
+      )}
 
-            {priceError ? (
-              <div className="error-banner" role="alert">
-                {priceError}
-              </div>
-            ) : null}
-            {priceNotice ? (
-              <div className="success-banner" role="status">
-                {priceNotice}
-              </div>
-            ) : null}
-          </>
-        )}
-      </section>
-    </div>
+      {confirmingClear ? (
+        <ConfirmDialog
+          title={t("Esborrar tots els preus")}
+          message={t(
+            "Segur que vols esborrar tots els preus CSV? Les valoracions quedaran desactivades fins que tornis a pujar un fitxer.",
+          )}
+          confirmLabel={t("Esborra tots els preus")}
+          cancelLabel={t("Cancel·lar")}
+          busy={clearingPrices}
+          error={priceError}
+          onConfirm={() => void handleClearPrices()}
+          onClose={() => {
+            if (clearingPrices) return;
+            setConfirmingClear(false);
+            setPriceError(null);
+          }}
+        />
+      ) : null}
+
+      {pendingInvitation ? (
+        <ConfirmDialog
+          title={t("Eliminar invitació")}
+          message={t(
+            "Vols eliminar aquesta invitació? L'enllaç deixarà de funcionar. Aquesta acció no es pot desfer.",
+          )}
+          confirmLabel={pendingInvitation.status === "active" ? t("Revoca") : t("Elimina")}
+          cancelLabel={t("Cancel·lar")}
+          busy={revokingId === pendingInvitation.id}
+          error={regError}
+          onConfirm={() => void handleRevokeInvitation()}
+          onClose={() => {
+            if (revokingId) return;
+            setPendingInvitation(null);
+            setRegError(null);
+          }}
+        />
+      ) : null}
+    </section>
   );
 }

@@ -34,7 +34,7 @@ export function LibrarySortControls({
       <div className="sort-row">
         <select
           id={selectId}
-          className="input compact"
+          className="input input--compact"
           value={sortBy}
           onChange={(event) => onSortByChange(event.target.value as LibrarySortKey)}
           aria-label={t("Ordenar biblioteca per")}
@@ -47,7 +47,7 @@ export function LibrarySortControls({
         </select>
         <button
           type="button"
-          className="btn ghost small sort-direction"
+          className="btn btn-ghost btn-small sort-direction"
           onClick={onDirectionToggle}
           aria-label={
             descending ? t("Canviar a ordre ascendent") : t("Canviar a ordre descendent")

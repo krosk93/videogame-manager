@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { canonicalizePlatform } from "@vgm/providers";
 import {
   api,
@@ -10,6 +10,7 @@ import {
 import { CONDITIONS, PLATFORMS, REGIONS } from "../constants";
 import { metadataSourceInfo } from "../format";
 import { useI18n } from "../i18n";
+import { Modal, ModalCloseButton } from "./ui";
 
 type EditMode = "library" | "wishlist";
 
@@ -29,6 +30,9 @@ const STATUS_OPTIONS: Array<{ value: ItemStatus; label: string }> = [
 
 export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
   const { t } = useI18n();
+  const titleId = useId();
+  const descriptionId = useId();
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const libraryItem = mode === "library" ? (item as LibraryItem) : null;
   const [title, setTitle] = useState(item.game.name);
   const [platform, setPlatform] = useState(
@@ -41,52 +45,6 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
   const [notes, setNotes] = useState(item.notes ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const modalRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !saving) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, saving]);
-
-  useEffect(() => {
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const trapFocus = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || !modalRef.current) return;
-      const focusable = Array.from(
-        modalRef.current.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      if (focusable.length === 0) return;
-
-      const first = focusable[0]!;
-      const last = focusable[focusable.length - 1]!;
-      if (!modalRef.current.contains(document.activeElement)) {
-        event.preventDefault();
-        first.focus();
-      } else if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    window.addEventListener("keydown", trapFocus);
-    return () => {
-      window.removeEventListener("keydown", trapFocus);
-      document.body.style.overflow = previousOverflow;
-      previouslyFocused?.focus();
-    };
-  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -132,50 +90,38 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
     condition && !CONDITIONS.includes(condition) ? [condition, ...CONDITIONS] : CONDITIONS;
 
   return (
-    <div
-      className="modal-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !saving) onClose();
-      }}
+    <Modal
+      open
+      onClose={onClose}
+      busy={saving}
+      labelledBy={titleId}
+      describedBy={descriptionId}
+      variant="dialog"
+      initialFocusRef={titleInputRef}
     >
-      <div
-        ref={modalRef}
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="edit-game-title"
-        aria-describedby="edit-game-description"
-        aria-busy={saving}
-      >
-        <div className="modal-head">
-          <div>
-            <p className="eyebrow">{t("Editar")}</p>
-            <h2 id="edit-game-title">{t("Editar joc")}</h2>
-          </div>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onClose}
-            disabled={saving}
-            aria-label={t("Tancar")}
-            title={t("Tancar")}
-          >
-            ✕
-          </button>
+      <div className="modal-header">
+        <div>
+          <p className="page-eyebrow">{t("Editar")}</p>
+          <h2 id={titleId} className="modal-title">
+            {t("Editar joc")}
+          </h2>
         </div>
+        <ModalCloseButton onClose={onClose} disabled={saving} />
+      </div>
 
-        <form className="form" onSubmit={handleSubmit} aria-busy={saving}>
+      <form className="modal-form" onSubmit={handleSubmit} aria-busy={saving}>
+        <div className="modal-body">
           <div className="form-grid">
             <div className="field span-2">
               <label className="label" htmlFor="edit-title">
                 {t("Títol *")}
               </label>
               <input
+                ref={titleInputRef}
                 id="edit-title"
                 className="input"
                 type="text"
                 required
-                autoFocus
                 maxLength={200}
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
@@ -286,10 +232,10 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
               <label className="label" htmlFor="edit-notes">
                 {t("Notes")}
               </label>
-              <input
+              <textarea
                 id="edit-notes"
-                className="input"
-                type="text"
+                className="input textarea"
+                rows={2}
                 placeholder={t("Opcional")}
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
@@ -298,8 +244,8 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
             </div>
           </div>
 
-          <div className="modal-meta" id="edit-game-description">
-            <span className={`badge ${meta.className}`} title={meta.title}>
+          <div className="modal-meta" id={descriptionId}>
+            <span className={`badge meta-source ${meta.className}`} title={meta.title}>
               {meta.label}
             </span>
             <span>
@@ -313,18 +259,18 @@ export function EditItemModal({ mode, item, onClose, onSaved }: Props) {
               {error}
             </div>
           ) : null}
+        </div>
 
-          <div className="modal-actions">
-            <button type="button" className="btn ghost" onClick={onClose} disabled={saving}>
-              {t("Cancel·lar")}
-            </button>
-            <button type="submit" className="btn primary" disabled={saving} aria-busy={saving}>
-              {saving ? <span className="button-spinner" aria-hidden="true" /> : null}
-              {saving ? t("Desant i cercant…") : t("Desa i torna a cercar")}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>
+            {t("Cancel·lar")}
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={saving} aria-busy={saving}>
+            {saving ? <span className="button-spinner" aria-hidden="true" /> : null}
+            {saving ? t("Desant i cercant…") : t("Desa i torna a cercar")}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }

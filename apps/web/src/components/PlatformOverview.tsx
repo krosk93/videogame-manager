@@ -1,5 +1,6 @@
 import { useI18n } from "../i18n";
 import { coveragePercent, type PlatformStat } from "../platformStats";
+import { ChipFilter } from "./ui";
 
 interface Props {
   stats: PlatformStat[];
@@ -20,14 +21,9 @@ export function PlatformOverview({ stats, active, totalItems, onSelect }: Props)
         <span className="hint">{t("Títols: teus / total LaunchBox")}</span>
       </div>
       <div className="chip-row" role="group" aria-label={t("Filtrar per plataforma")}>
-        <button
-          type="button"
-          aria-pressed={active === "all"}
-          className={`chip ${active === "all" ? "active" : ""}`}
-          onClick={() => onSelect("all")}
-        >
-          {t("Totes")} <span className="chip-count">{totalItems}</span>
-        </button>
+        <ChipFilter active={active === "all"} count={totalItems} onClick={() => onSelect("all")}>
+          {t("Totes")}
+        </ChipFilter>
         {stats.map((stat) => {
           const count =
             stat.totalTitles !== null
@@ -43,16 +39,15 @@ export function PlatformOverview({ stats, active, totalItems, onSelect }: Props)
                   owned: stat.ownedTitles,
                 });
           return (
-            <button
+            <ChipFilter
               key={stat.platform}
-              type="button"
-                  aria-pressed={active === stat.platform}
-              className={`chip ${active === stat.platform ? "active" : ""}`}
+              active={active === stat.platform}
+              count={count}
               title={title}
               onClick={() => onSelect(stat.platform)}
             >
-              {t(stat.platform)} <span className="chip-count">{count}</span>
-            </button>
+              {t(stat.platform)}
+            </ChipFilter>
           );
         })}
       </div>

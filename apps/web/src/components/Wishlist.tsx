@@ -1,38 +1,43 @@
 import { useMemo, useState } from "react";
 import type { WishlistItem } from "../api";
-import { PLATFORMS } from "../constants";
-import { coverStyle, initials, metadataSourceInfo } from "../format";
 import { useI18n } from "../i18n";
 import { EditItemModal } from "./EditItemModal";
+import { WishlistGameCard } from "./GameCards";
+import { IconHeart, IconPlus } from "./Icons";
+import { ChipFilter, ConfirmDialog, EmptyState, ErrorState, PageHeader, SkeletonCard } from "./ui";
 
 interface Props {
   items: WishlistItem[];
   loading: boolean;
   error?: string | null;
+  platformFilter: string;
+  onPlatformFilterChange: (platform: string) => void;
   onDelete: (id: string) => Promise<void>;
   onAcquire: (id: string) => Promise<void>;
   onMove: (id: string, platform: string) => Promise<void>;
   onUpdated: (item: WishlistItem) => void;
-}
-
-function platformsFor(item: WishlistItem): string[] {
-  return PLATFORMS.includes(item.platform) ? [...PLATFORMS] : [item.platform, ...PLATFORMS];
+  onOpenAdd: () => void;
+  onRetry: () => void;
 }
 
 export function Wishlist({
   items,
   loading,
   error,
+  platformFilter,
+  onPlatformFilterChange,
   onDelete,
   onAcquire,
   onMove,
   onUpdated,
+  onOpenAdd,
+  onRetry,
 }: Props) {
   const { t, language } = useI18n();
-  const [platformFilter, setPlatformFilter] = useState("all");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [editing, setEditing] = useState<WishlistItem | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<WishlistItem | null>(null);
 
   const platformCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -73,31 +78,32 @@ export function Wishlist({
     }
   }
 
-  async function handleDelete(item: WishlistItem) {
-    const ok = window.confirm(
-      t("Treure «{name}» de la llista de desitjos?", { name: item.game.name }),
-    );
-    if (!ok) return;
-    await run(item.id, () => onDelete(item.id));
+  async function confirmDelete() {
+    if (!pendingDelete || busyId) return;
+    const target = pendingDelete;
+    await run(target.id, async () => {
+      await onDelete(target.id);
+      setPendingDelete(null);
+    });
   }
+
+  const initialLoading = loading && items.length === 0;
 
   return (
     <section
-      className="panel library-panel wishlist-panel"
+      className="page-section wishlist-panel"
       aria-labelledby="wishlist-title"
-      aria-busy={loading}
+      aria-busy={loading || busyId !== null}
     >
-      <div className="panel-head library-head">
-        <div className="panel-copy">
-          <p className="eyebrow">{t("Desitjos")}</p>
-          <h2 id="wishlist-title" className="panel-title">
-            {t("Llista de desitjos")}
-          </h2>
-          <p className="panel-description">
-            {t("Reserva els pròxims jocs i mou-los a la biblioteca quan els tinguis.")}
-          </p>
-        </div>
-        <div className="stats" aria-label={t("Resum de la llista de desitjos")}>
+      <PageHeader
+        eyebrow={t("Desitjos")}
+        title={t("Llista de desitjos")}
+        titleId="wishlist-title"
+        description={t("Reserva els pròxims jocs i mou-los a la biblioteca quan els tinguis.")}
+      />
+
+      {items.length > 0 ? (
+        <div className="summary-strip" aria-label={t("Resum de la llista de desitjos")}>
           <div className="stat">
             <span className="stat-value">{items.length}</span>
             <span className="stat-label">{t("jocs")}</span>
@@ -107,35 +113,45 @@ export function Wishlist({
             <span className="stat-label">{t("plataformes")}</span>
           </div>
         </div>
-      </div>
+      ) : null}
 
       {items.length > 0 ? (
         <div className="chip-row" role="group" aria-label={t("Filtrar per plataforma")}>
-          <button
-            type="button"
-            aria-pressed={activeFilter === "all"}
-            className={`chip ${activeFilter === "all" ? "active" : ""}`}
-            onClick={() => setPlatformFilter("all")}
+          <ChipFilter
+            active={activeFilter === "all"}
+            count={items.length}
+            onClick={() => onPlatformFilterChange("all")}
           >
-            {t("Totes")} <span className="chip-count">{items.length}</span>
-          </button>
+            {t("Totes")}
+          </ChipFilter>
           {platformCounts.map(([platform, count]) => (
-            <button
+            <ChipFilter
               key={platform}
-              type="button"
-              aria-pressed={activeFilter === platform}
-              className={`chip ${activeFilter === platform ? "active" : ""}`}
-              onClick={() => setPlatformFilter(platform)}
+              active={activeFilter === platform}
+              count={count}
+              onClick={() => onPlatformFilterChange(platform)}
             >
-              {t(platform)} <span className="chip-count">{count}</span>
-            </button>
+              {t(platform)}
+            </ChipFilter>
           ))}
         </div>
       ) : null}
 
-      {error ? (
+      {error && items.length === 0 && !loading ? (
+        <ErrorState
+          title={t("No s'ha pogut carregar la llista de desitjos")}
+          message={error}
+          retryLabel={t("Reintenta")}
+          onRetry={onRetry}
+        />
+      ) : null}
+
+      {error && items.length > 0 ? (
         <div className="error-banner" role="alert">
-          {error}
+          <span>{error}</span>
+          <button type="button" className="btn btn-ghost btn-small" onClick={onRetry}>
+            {t("Reintenta")}
+          </button>
         </div>
       ) : null}
       {actionError ? (
@@ -144,168 +160,54 @@ export function Wishlist({
         </div>
       ) : null}
 
-      {loading ? (
-        <>
-          <div className="loading-row library-loading" role="status">
-            <div className="spinner" aria-hidden="true" />
-            <span>{t("Carregant la llista de desitjos…")}</span>
-          </div>
-          <div className="items-grid" aria-hidden="true">
-            {Array.from({ length: 3 }).map((_, index) => (
-              <div key={index} className="game-card skeleton-card">
-                <div className="cover skeleton" />
-                <div className="card-body">
-                  <div className="skeleton-line skeleton" />
-                  <div className="skeleton-line short skeleton" />
-                  <div className="skeleton-line skeleton-badge skeleton" />
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
-      ) : items.length === 0 ? (
-        <div className="empty">
-          <div className="empty-icon" aria-hidden="true">
-            ☆
-          </div>
-          <h3 className="empty-title">{t("Cap joc a la llista de desitjos")}</h3>
-          <p className="empty-text">
-            {t(
-              "Cerca els jocs que encara no tens pel codi o pel nom. Els organitzarem per plataforma i podràs moure'ls a la biblioteca quan els aconsegueixis.",
-            )}
-          </p>
+      {initialLoading ? (
+        <div className="items-grid" aria-hidden="true">
+          {Array.from({ length: 4 }).map((_, index) => (
+            <SkeletonCard key={index} />
+          ))}
         </div>
+      ) : error && items.length === 0 ? null : items.length === 0 ? (
+        <EmptyState
+          icon={<IconHeart size={32} />}
+          title={t("Cap joc a la llista de desitjos")}
+          text={t(
+            "Cerca els jocs que encara no tens pel codi o pel nom. Els organitzarem per plataforma i podràs moure'ls a la biblioteca quan els aconsegueixis.",
+          )}
+          action={
+            <button type="button" className="btn btn-primary" onClick={onOpenAdd}>
+              <IconPlus size={16} />
+              {t("Afegir a desitjos")}
+            </button>
+          }
+        />
       ) : (
         <div className="wishlist-groups">
           {groups.map((group) => (
             <section key={group.platform} className="wishlist-group">
               <div className="wishlist-group-head">
-                <h3 className="wishlist-group-title">{t(group.platform)}</h3>
-                <span className="badge subtle">
+                <h2 className="wishlist-group-title">{t(group.platform)}</h2>
+                <span className="badge">
                   {t(group.items.length === 1 ? "{count} joc" : "{count} jocs", {
                     count: group.items.length,
                   })}
                 </span>
               </div>
-              <div className="items-grid">
+              <div className="items-grid" role="list">
                 {group.items.map((item) => {
                   const busy = busyId === item.id;
-                  const meta = metadataSourceInfo(item.game.metadataSource, t);
                   return (
-                    <article
+                    <WishlistGameCard
                       key={item.id}
-                      className={`game-card wishlist-card ${busy ? "removing" : ""}`}
-                      aria-busy={busy}
-                    >
-                      <div
-                        className="cover"
-                        style={coverStyle(item.game.coverUrl, item.game.id)}
-                        aria-hidden="true"
-                      >
-                        {item.game.coverUrl ? (
-                          <img src={item.game.coverUrl} alt="" loading="lazy" />
-                        ) : (
-                          <span className="cover-initials">{initials(item.game.name)}</span>
-                        )}
-                      </div>
-                      <div className="card-body">
-                        <div className="card-head">
-                          <h3 className="card-title" title={item.game.name}>
-                            {item.game.name}
-                          </h3>
-                          <div className="card-actions">
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              onClick={() => setEditing(item)}
-                              disabled={Boolean(busyId)}
-                              aria-label={t("Editar {name}", { name: item.game.name })}
-                              title={t("Editar joc")}
-                            >
-                              ✎
-                            </button>
-                            <button
-                              type="button"
-                              className="icon-btn danger"
-                              onClick={() => void handleDelete(item)}
-                              disabled={Boolean(busyId)}
-                              aria-label={t("Treure {name} dels desitjos", {
-                                name: item.game.name,
-                              })}
-                              title={t("Treure de la llista de desitjos")}
-                            >
-                              {busy ? "…" : "✕"}
-                            </button>
-                          </div>
-                        </div>
-                        {item.product && item.product.title !== item.game.name ? (
-                          <p className="alt-title">{item.product.title}</p>
-                        ) : null}
-
-                        <div className="badges">
-                          <span className="badge platform">{t(item.platform)}</span>
-                          {item.product?.region ? (
-                            <span className="badge subtle">{item.product.region}</span>
-                          ) : null}
-                          {item.product?.edition ? (
-                            <span className="badge subtle">{item.product.edition}</span>
-                          ) : null}
-                          <span className={`badge ${meta.className}`} title={meta.title}>
-                            {meta.label}
-                          </span>
-                          {item.game.genres.slice(0, 2).map((genre) => (
-                            <span key={genre} className="badge subtle">
-                              {genre}
-                            </span>
-                          ))}
-                        </div>
-
-                        {item.product ? (
-                          <p className="meta-line">
-                            <span className="mono">{item.product.gtin}</span>
-                          </p>
-                        ) : (
-                          <p className="meta-line">
-                            {t("Sense codi de barres (afegit per nom o manualment)")}
-                          </p>
-                        )}
-
-                        {item.notes ? <p className="notes">{item.notes}</p> : null}
-
-                        <div className="wishlist-move">
-                          <label className="label" htmlFor={`move-${item.id}`}>
-                            {t("Plataforma")}
-                          </label>
-                          <select
-                            id={`move-${item.id}`}
-                            className="input compact"
-                            value={item.platform}
-                            disabled={busy || Boolean(busyId)}
-                            onChange={(event) =>
-                              void run(item.id, () => onMove(item.id, event.target.value))
-                            }
-                          >
-                            {platformsFor(item).map((platform) => (
-                              <option key={platform} value={platform}>
-                                {t(platform)}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div className="wishlist-actions">
-                          <button
-                            type="button"
-                            className="btn primary small"
-                            disabled={Boolean(busyId)}
-                            onClick={() => void run(item.id, () => onAcquire(item.id))}
-                            title={t("Moure aquest joc a la biblioteca")}
-                          >
-                            {busy ? t("Moment…") : t("Ja el tinc")}
-                          </button>
-                        </div>
-                      </div>
-                    </article>
+                      item={item}
+                      busy={busy}
+                      actionsDisabled={busyId !== null}
+                      onEdit={() => setEditing(item)}
+                      onDelete={() => setPendingDelete(item)}
+                      onAcquire={() => void run(item.id, () => onAcquire(item.id))}
+                      onMove={(platform) =>
+                        void run(item.id, () => onMove(item.id, platform))
+                      }
+                    />
                   );
                 })}
               </div>
@@ -323,6 +225,26 @@ export function Wishlist({
           onSaved={(updated) => {
             onUpdated(updated as WishlistItem);
             setEditing(null);
+          }}
+        />
+      ) : null}
+
+      {pendingDelete ? (
+        <ConfirmDialog
+          title={t("Treure dels desitjos")}
+          message={t(
+            "Treure «{name}» de la llista de desitjos? Aquesta acció no es pot desfer.",
+            { name: pendingDelete.game.name },
+          )}
+          confirmLabel={t("Treure")}
+          cancelLabel={t("Cancel·lar")}
+          busy={busyId === pendingDelete.id}
+          error={actionError}
+          onConfirm={() => void confirmDelete()}
+          onClose={() => {
+            if (busyId) return;
+            setPendingDelete(null);
+            setActionError(null);
           }}
         />
       ) : null}

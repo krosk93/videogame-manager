@@ -56,7 +56,7 @@ cp .env.example .env
 Altres ordres:
 
 ```bash
-pnpm test        # tests de providers + API (SQLite en memòria, sense xarxa)
+pnpm test        # tests de providers, API i web (SQLite en memòria, sense xarxa)
 pnpm typecheck   # tsc --noEmit a tots els paquets
 pnpm build       # typecheck + build de producció de la web
 pnpm dev:api     # només API
@@ -200,8 +200,7 @@ La cookie de sessió és `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` 30 dies
 `Secure` quan `COOKIE_SECURE=1` o `NODE_ENV=production`. El token és aleatori (32 bytes)
 i a SQLite només se'n desa el hash SHA-256. No apareix en cap resposta JSON, URL,
 `localStorage` ni log: el logger Pino té redactats `req.headers.cookie`,
-`req.headers.authorization` i `res.headers["set-cookie"]`. El client web antic que
-guardava `vgm.token` a `localStorage` el neteja en carregar.
+`req.headers.authorization` i `res.headers["set-cookie"]`. El client web no desa cap token a `localStorage`; la sessió viu només a la cookie HttpOnly.
 
 ### Codis de títol (serials de disc / product code)
 
@@ -374,87 +373,100 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 
 ## Web
 
-- **Multilingüe (català, castellà i anglès)**: selector d'idioma a la pantalla d'accés, la
-  barra de navegació i la biblioteca pública. La preferència es desa a `localStorage`
-  (`vgm.lang`); si no n'hi ha, es detecta pel navegador (`ca` per defecte). Els textos,
-  dates, imports, condicions i missatges d'error de l'API es tradueixen en temps real;
-  els valors desats a la BD (condicions, formats, plataformes) no canvien.
-- Pestanyes **Biblioteca**, **Desitjos**, **Compartir** i, si l'usuari és admin, **Admin** a la barra superior (amb comptadors).
-- Biblioteca amb estadístiques (jocs, títols, físics, digitals), filtre i eliminació.
-- Biblioteca privada i pública: filtre per text, **filtre/vista per plataforma** amb
-  comptador `títols teus / total LaunchBox`, barra de cobertura de la plataforma
-  seleccionada i ordenació per nom, plataforma o condició (ascendent/descendent).
-- **Regió dels jocs físics**: camp editable amb suggeriments (`PAL ES`, `PAL UK`,
-  `NTSC US`…) a l'alta per codi, per nom, manual i a l'edició; es mostra a les targetes
-  privades i públiques. Si no s'indica, s'hereda la regió del producte o del codi de títol.
-- **Valoració aproximada**: targeta amb el valor estimat de la biblioteca física
-  (preus CSV, USD), jocs valorats/sense preu i data dels preus, tant a la biblioteca
-  privada com a la pública. Al panell **Admin** es puja o s'esborra el CSV de preus, es
-  veu el resum (preus, plataformes, darrer fitxer i errors per línia), es revisen les
-  coincidències dubtoses/sense coincidència amb cerca fuzzy i assignació manual (que desa
-  l'àlies) i es controla el registre amb invitacions d'un sol ús.
-- Plataformes amb noms canònics unificats a totes les vistes, formularis i desitjos.
-- Afegir per **codi de barres / codi de títol**, per **nom** o manualment, tant a la
-  biblioteca com a la llista de desitjos. El camp de codi accepta EAN/UPC o serials com
-  `SLES-53044` (`SLES53044`, `SLES-53044/P`…); la previsualització mostra el codi de
-  títol, la plataforma i la regió resolts, i la cerca per nom també admet serials.
-  - Pestanya **Per nom**: cerca per títol (i plataforma opcional); resultats de LaunchBox
-    offline primer i IGDB com a fallback; selecció del candidat, tria de plataforma
-    (qualsevol de la llista canònica, no només les de la metadata), format/condició/notes
-    i alta sense GTIN. Si no
-    hi ha cap coincidència, s'obre l'alta manual amb el nom cercat precarregat i editable
-    (i la plataforma del filtre, si n'hi ha).
-- **Llista de desitjos**:
-  - Agrupada per plataformes, amb xips de filtre per plataforma i comptadors.
-  - Permet moure un joc d'una plataforma a una altra des del mateix desitjos.
-  - Comprova duplicats (`ALREADY_WISHLISTED`) i que no tinguis ja el joc en aquella
-    plataforma (`ALREADY_OWNED`).
-  - Botó **Ja el tinc** per passar-lo a la biblioteca (esborra el desig i crea l'item).
-- **Compartir**:
-  - Activa/desactiva la biblioteca pública, amb slug personalitzable (`/u/:slug`),
-    generació automàtica (`nom-xxxxxx`) si es deixa buit, enllaç per copiar i obertura en
-    pestanya nova.
-  - La pàgina pública `/u/:slug` té vista de només lectura amb cerca, estadístiques i
-    targetes; no mostra correu, notes personals, desitjos ni dades d'adquisició.
-- Escàner de càmera:
-  - Usa `BarcodeDetector` natiu quan existeix (Chrome/Android).
-  - **Fallback ZXing** (`@zxing/browser`, càrrega diferida) per a iPhone/Safari i navegadors
-    sense `BarcodeDetector`; llegeix EAN-13, EAN-8, UPC-A i UPC-E.
-  - Requereix HTTPS (o `localhost`) i permís de càmera; la CSP/Permissions-Policy ja
-    permeten `camera=(self)`. Si tot falla, queda l'entrada manual.
-- Si el codi no es troba, formulari d'alta manual amb el codi precarregat; si no es troba
-  cap joc per nom, amb el títol precarregat i editable.
-- **Editar joc**: botó ✎ a cada targeta de biblioteca i desitjos. Obre un diàleg per
-  editar títol, plataforma, format/estat/condició (biblioteca) i notes. En desar es
-  torna a cercar el títol a LaunchBox i, si no hi és, a IGDB; si no es troba a cap de les
-  dues, la metadata es buida i la font passa a **Cap**.
-- **Indicador de font de metadata**: cada targeta mostra una etiqueta **LaunchBox**,
-  **IGDB** o **Cap** segons d'on s'han obtingut les dades del joc (també a la pàgina
-  pública i al diàleg d'edició).
-- **Escaneig ràpid** (per a col·leccions grans):
-  - Casella **Escaneig ràpid** dins del mode “Codi de barres”; tria el format per defecte
-    (Físic/Digital).
-  - La càmera queda oberta i el lector encadena un codi rere un altre; cada lectura
-    s’afegeix sola a la biblioteca o als desitjos.
-  - Cua seqüencial en segon pla: la càmera no s’espera a la resposta de l’API; el
-    processament es fa un per un per no saturar el proveïdor.
-  - Feed en directe amb pendents / afegits / no trobats / errors, comptador de sessió,
-    botó **Manual** per als codis no trobats i botó **Netejar** en acabar.
-  - Beep de confirmació/error (Web Audio) i cooldown de 700 ms; el mateix codi s’ignora
-    durant 3 s per evitar dobles lectures.
-- **Mòbil**:
-  - Breakpoints a 1080/900/680/380 px: graella a una columna, barra superior amb
-    pestanyes a la segona línia, targetes a amplada completa en pantalles molt petites.
-  - Inputs i selects a 16 px per evitar el zoom automàtic d'iOS; botons i icon-buttons
-    amb objectiu tàctil de 40–44 px.
-  - Xips de plataforma amb scroll horitzontal i `safe-area-inset` a la barra superior i
-    al peu.
-  - `overflow-x: clip` per evitar desbordaments horitzontals.
+La interfície de `apps/web` fa servir una identitat **neo-retro arcade (variant arcade
+modern)** amb base fosca, tipografia pixel local OFL (WOFF2 a `public/fonts`, només en
+títols de pàgina/secció, logo i HUD), cos en sans del sistema i accents jeràrquics:
+**cian** per a CTA/focus/actiu, **magenta** per a selecció/secundari i **groc** per a
+highlights/avisos; perill en vermell/coral i èxit en verd. Els efectes CRT/scanline són
+estàtics i subtils, només decoratius (HUD, vores i estats buits), mai sobre contingut, i
+respecten `prefers-reduced-motion`. Els estils són modulars a `apps/web/src/styles/`
+(`tokens`, `base`, `layout`, `components`, `views`). La tipografia pixel local és
+**Press Start 2P** (Google Fonts, SIL Open Font License 1.1), amb el WOFF2 i la llicència
+`OFL.txt` a `apps/web/public/fonts/`.
+
+- **Rutes reals amb History API** (`src/routes.ts`): `/` (Inici amb resum de la
+  col·lecció), `/library` (Biblioteca), `/wishlist` (Desitjos), `/share` (Compartir) i
+  `/admin` (només admin; un usuari normal és redirigit a `/` sense cridar endpoints
+  admin). `/register?invite=...` i `/u/:slug` es mantenen, i qualsevol path desconegut
+  redirigeix a `/`. Suport de `popstate`, recàrrega directa i focus al títol principal en
+  canviar de secció.
+- **Shell autenticat**: HUD superior a escriptori (≥768 px) amb logo, navegació primària,
+  CTA **Afegir joc** i menú d'usuari (idioma i tancar sessió; Admin també al menú a
+  mòbil). A mòbil (<768 px), HUD mínim amb logo i menú d'usuari + **dock inferior fix**
+  (Inici, Biblioteca, CTA central Afegir, Desitjos, Compartir) amb `safe-area-inset` i
+  `padding-bottom` per no tapar contingut.
+- **Inici**: resum de la col·lecció (total, títols únics, físics i digitals), valoració
+  aproximada, resum de Desitjos amb vista prèvia breu i accessos a Biblioteca, Desitjos,
+  Compartir i Admin (si escau). Col·lecció buida → estat d'acollida amb CTA Afegir joc.
+  Errors parcials de valoració o desitjos no amaguen la resta d'Inici.
+- **Biblioteca**: cerca immediata (títol, títol de producte, plataforma, regió, condició,
+  notes i GTIN), filtre per plataforma amb comptadors i cobertura LaunchBox, filtre per
+  propietat (Tots/Físic/Digital), ordenació (nom, plataforma, condició; asc/desc),
+  resum compacte de resultats i **graella de portades per defecte + llista compacta**
+  amb preferència `localStorage['vgm.libraryView']` (només `grid` | `list`; invàlid o
+  bloquejat → `grid`). La cerca, filtres, ordenació i vista es conserven en canviar de
+  secció. `VirtualGrid` virtualitza (>40 elements) en ambdós modes; portades amb aspecte
+  reservat, `loading='lazy'`, `decoding='async'`, hosts permesos i placeholder local
+  determinista amb inicials.
+- **Targetes i accions**: informació primària (portada, títol, plataforma, format,
+  condició, estat si no és `owned`, valor si existeix) i secundària discreta (font de
+  metadata LaunchBox/IGDB/Cap sempre visible, fins a 2 gèneres, regió/edició, GTIN, notes).
+  **Editar i eliminar sempre visibles** a graella i llista com a botons d'icona amb
+  `aria-label` i tooltip; eliminar passa sempre per un diàleg de confirmació accessible
+  (mai `window.confirm`).
+- **Alta de joc unificada** (`AddGameFlow` des del HUD/dock o del context de
+  Biblioteca/Desitjos): diàleg modal centrat a escriptori, full-screen sheet a mòbil, amb
+  focus atrapat/restaurat, bloqueig de scroll i tancament amb Esc/backdrop/botó si no és
+  busy. Modes **Codi** (entrada manual + escàner), **Nom** (cerca) i **Manual**, amb
+  previsualització abans de confirmar; codi no trobat o cerca sense resultats obre Manual
+  precarregat. Després d'afegir es tanca (excepte mode ràpid) i un toast anuncia el nom.
+- **Escàner i mode ràpid**: `BarcodeDetector` natiu amb fallback ZXing carregat amb
+  `import()` dinàmic (chunk separat), EAN-13/EAN-8/UPC-A/UPC-E, beep, cooldown de 700 ms i
+  finestra de duplicat de 3 s. La càmera només s'activa per acció explícita, s'atura en
+  tancar/desmuntar i mostra errors clars (permís denegat, context no segur, càmera no
+  disponible) amb alternativa manual. El mode ràpid obre una **vista dedicada a pantalla
+  completa** dins del flux amb càmera, feed pendent/afegit/no trobat/error, comptadors,
+  **Manual**, **Netejar** (desactivat mentre hi ha feina pendent) i tornada a l'alta.
+- **Desitjos**: agrupats per plataforma amb xips i comptadors, edició, eliminació amb
+  confirmació, moviment de plataforma i **Ja el tinc** amb estats busy i errors traduïts
+  (`ALREADY_WISHLISTED`, `ALREADY_OWNED`); reutilitza les mateixes targetes/primitives.
+- **Edició**: `EditItemModal` és un diàleg amb focus atrapat/restaurat, camps etiquetats,
+  ajuda i errors inline; en desar es torna a cercar el títol a LaunchBox i després a IGDB.
+- **Compartir**: estat públic, slug amb prefix `/u/`, estat brut/desat, validació existent
+  (3–40 caràcters; generació automàtica si buit), enllaç actiu amb còpia i confirmació
+  accessible, obertura en pestanya nova (`rel="noopener noreferrer"`), explicació de
+  privadesa i errors visibles.
+- **Biblioteca pública** (`/u/:slug`): només lectura, nom del propietari, cerca, filtre
+  per plataforma, ordenació, estadístiques, valoració i targetes amb la mateixa identitat;
+  sense correu, notes, desitjos, dades d'adquisició ni accions d'edició. 404 amable per
+  slug inexistent/no públic, selector d'idioma i enllaç discret a GameShelf.
+- **Valoració aproximada**: compacta a Biblioteca i pública, amb estats de càrrega, no
+  configurada i error; imports amb `formatMoney` i dates amb `formatDate`; no mostra zeros
+  enganyosos sense preus CSV.
+- **Administració** (densa, dins la mateixa identitat): subseccions **Registre i
+  invitacions**, **Preus CSV** i **Revisió de coincidències**; totes les operacions
+  existents (mode de registre, crear/copiar/revocar invitacions, pujar/esborrar CSV amb
+  resum i errors per línia, cerca i assignació de coincidències desant àlies) amb
+  confirmació pròpia per a accions destructives i targetes/llistes llegibles a mòbil.
+- **Multilingüe (ca/es/en)**: tots els textos, `aria-label`, títols, placeholders i
+  missatges passen per `t()` amb claus a `locales/es.ts` i `locales/en.ts`; interpolació
+  per variables, `document.documentElement.lang` actualitzat, dates/nombres/imports amb
+  `Intl` i valors canònics de BD sense traduir. El to desenfadat (humor gamer lleuger)
+  només apareix en estats buits, èxits i errors no crítics; formularis, navegació,
+  confirmacions destructives, privadesa, seguretat i Admin són funcionals i neutres.
+- **Mòbil i accessibilitat**: suport 320–1920+ px, sense scroll horitzontal involuntari,
+  objectius tàctils ≥44 px, inputs a 16 px, `safe-area-inset`, landmarks semàntics, skip
+  link, focus visible/atrapat/restaurat, `aria-current='page'`, `aria-pressed`, `aria-live`,
+  `aria-busy`, contrast ≥4.5:1 i suport de `prefers-reduced-motion`/`prefers-contrast`.
+- **Seguretat**: només es fan servir `localStorage['vgm.lang']` i
+  `localStorage['vgm.libraryView']`; cap token a JavaScript, `Authorization`, URL o
+  emmagatzematge; imatges només dels hosts permesos per la CSP o placeholders locals;
+  tipografia local sense CDN; cap `dangerouslySetInnerHTML`.
 
 ### Seguretat de sessions i tokens
 
 - **Eliminat `localStorage`**: la sessió viu en una cookie `HttpOnly` que JavaScript no
-  pot llegir; el codi web només fa `fetch` amb `credentials: "same-origin"`.
+  pot llegir; el codi web només fa `fetch` amb `credentials: "include"`.
 - **Cap token a la resposta**: `register`/`login` retornen només `{ user }`; el token
   viatja només dins el `Set-Cookie`. Es rebutgen `Authorization: Bearer` i `?token=`.
 - **CSRF**: `SameSite=Lax` + CORS restringit als orígens configurats + bloqueig (`403`)
@@ -495,6 +507,11 @@ Variables de `.env` (opcional; els valors per defecte funcionen):
 
 ## Proves i verificació
 
+- `apps/web`: 25 tests de lògica pura amb Vitest 3.2.7 (`pnpm --filter @vgm/web test`):
+  parseig i guards de rutes, destí de retorn segur, resum d'Inici, filtres/resum de
+  Biblioteca, preferència `vgm.libraryView`, cobertura de claus i18n a es/en amb
+  interpolació, `platformStats` i selecció de portada/placeholder. Els gates de la web són
+  `pnpm --filter @vgm/web typecheck`, `test` i `build`.
 - `packages/providers`: 30 tests (normalització GTIN, dígit de control, inferència i
   unificació de plataformes, neteja de títols, codis de títol/Title Screen, UPCitemdb,
   Barcode Report, Vault, EAN-Search, Barcode Lookup i IGDB amb `fetch` mockejat).

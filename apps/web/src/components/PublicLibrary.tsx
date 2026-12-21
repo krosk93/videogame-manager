@@ -1,93 +1,36 @@
 import { useEffect, useMemo, useState } from "react";
 import { canonicalizePlatform } from "@vgm/providers";
 import { api, ApiError, type PublicLibrary as PublicLibraryData } from "../api";
-import { coverStyle, initials, metadataSourceInfo } from "../format";
 import { LanguageSwitcher, useI18n } from "../i18n";
-import {
-  sortLibraryItems,
-  type LibrarySortDirection,
-  type LibrarySortKey,
-} from "../librarySort";
+import { sortLibraryItems, type LibrarySortDirection, type LibrarySortKey } from "../librarySort";
 import { computePlatformStats } from "../platformStats";
 import { LibrarySortControls } from "./LibrarySortControls";
+import { IconAlert, IconGamepad, IconSearch } from "./Icons";
 import { LogoMark } from "./Logo";
+import { PublicGameCard } from "./GameCards";
 import { PlatformOverview } from "./PlatformOverview";
+import { EmptyState, InlineLoading, SkeletonCard } from "./ui";
 import { ValuationCard } from "./ValuationCard";
 import { VirtualGrid } from "./VirtualGrid";
-
-function PublicGameCard({ item }: { item: PublicLibraryData["items"][number] }) {
-  const { t, formatMoney } = useI18n();
-  const meta = metadataSourceInfo(item.game.metadataSource, t);
-  return (
-    <article className="game-card">
-      <div
-        className="cover"
-        style={coverStyle(item.game.coverUrl, item.game.id)}
-        aria-hidden="true"
-      >
-        {item.game.coverUrl ? (
-          <img src={item.game.coverUrl} alt="" loading="lazy" />
-        ) : (
-          <span className="cover-initials">{initials(item.game.name)}</span>
-        )}
-      </div>
-      <div className="card-body">
-        <div className="card-head">
-          <h3 className="card-title" title={item.game.name}>
-            {item.game.name}
-          </h3>
-        </div>
-        {item.product && item.product.title !== item.game.name ? (
-          <p className="alt-title">{item.product.title}</p>
-        ) : null}
-        <div className="badges">
-          <span className={`badge ${item.ownership === "physical" ? "physical" : "digital"}`}>
-            {t(item.ownership === "physical" ? "Físic" : "Digital")}
-          </span>
-          <span className="badge platform">{t(item.platform)}</span>
-          {item.region ? <span className="badge subtle">{item.region}</span> : null}
-          {item.condition ? <span className="badge subtle">{t(item.condition)}</span> : null}
-          <span className={`badge ${meta.className}`} title={meta.title}>
-            {meta.label}
-          </span>
-          {item.game.genres.slice(0, 2).map((genre) => (
-            <span key={genre} className="badge subtle">
-              {genre}
-            </span>
-          ))}
-        </div>
-        {item.product ? (
-          <p className="meta-line">
-            {[item.product.edition, item.game.releaseDate?.slice(0, 4)]
-              .filter(Boolean)
-              .join(" · ") || t("Release")}
-          </p>
-        ) : null}
-        {item.estimatedValueCents !== null ? (
-          <p className="value-line">
-            <span>{t("Valor estimat")}</span>
-            <strong>{formatMoney(item.estimatedValueCents)}</strong>
-          </p>
-        ) : null}
-      </div>
-    </article>
-  );
-}
 
 export function PublicLibrary({ slug }: { slug: string }) {
   const { t } = useI18n();
   const [data, setData] = useState<PublicLibraryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [filter, setFilter] = useState("");
   const [platformFilter, setPlatformFilter] = useState("all");
   const [sortBy, setSortBy] = useState<LibrarySortKey>("name");
   const [sortDirection, setSortDirection] = useState<LibrarySortDirection>("asc");
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setNotFound(false);
+    setData(null);
     api
       .publicLibrary(slug)
       .then((res) => {
@@ -96,6 +39,8 @@ export function PublicLibrary({ slug }: { slug: string }) {
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+          setData(null);
           setError(t("Aquesta biblioteca no existeix o no és pública."));
         } else {
           setError(
@@ -109,7 +54,8 @@ export function PublicLibrary({ slug }: { slug: string }) {
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug, retryKey]);
 
   const items = data?.items ?? [];
   const platformTotals = data?.platformTotals ?? {};
@@ -145,6 +91,7 @@ export function PublicLibrary({ slug }: { slug: string }) {
     return byPlatform.filter((item) =>
       [
         item.game.name,
+        item.product?.title ?? "",
         item.platform,
         item.region ?? "",
         item.condition ?? "",
@@ -168,55 +115,74 @@ export function PublicLibrary({ slug }: { slug: string }) {
     [filtered, sortBy, sortDirection],
   );
 
+  const hasActiveFilters = filter.trim().length > 0 || activePlatform !== "all";
+
   return (
     <div className="public-shell">
       <a className="skip-link" href="#main-content">
         {t("Salta al contingut principal")}
       </a>
-      <header className="topbar public-topbar">
-        <a className="brand brand-link" href="/">
+      <header className="public-hud">
+        <a className="brand" href="/">
           <LogoMark size={34} />
-          <div>
-            <p className="brand-title">GameShelf</p>
-            <p className="brand-subtitle">{t("Biblioteca pública")}</p>
-          </div>
+          <span className="brand-copy">
+            <span className="brand-title">GameShelf</span>
+            <span className="brand-subtitle">{t("Biblioteca pública")}</span>
+          </span>
         </a>
-        <div className="public-topbar-actions">
-          <a className="btn ghost small" href="/">
-            {t("Torna a l'inici")}
-          </a>
-          <LanguageSwitcher />
-        </div>
+        <LanguageSwitcher />
       </header>
 
       <main id="main-content" className="public-main" tabIndex={-1}>
         {loading ? (
-          <div className="boot inline" role="status">
-            <div className="spinner" aria-hidden="true" />
-            <span>{t("Carregant la biblioteca…")}</span>
+          <div className="page-section">
+            <InlineLoading label={t("Carregant la biblioteca…")} />
+            <div className="items-grid" aria-hidden="true">
+              {Array.from({ length: 4 }).map((_, index) => (
+                <SkeletonCard key={index} />
+              ))}
+            </div>
           </div>
         ) : error ? (
-          <div className="panel public-error" role="alert">
+          <section className="public-error panel" role="alert">
+            <div className="empty-icon">
+              {notFound ? <IconAlert size={32} /> : <IconGamepad size={32} />}
+            </div>
             <h1>{t("Biblioteca no disponible")}</h1>
-            <p>{error}</p>
-            <a className="btn ghost" href="/">
-              {t("Torna a l'inici")}
-            </a>
-          </div>
+            <p>
+              {notFound
+                ? t("Aquesta biblioteca no existeix o no és pública.")
+                : error}
+            </p>
+            <div className="result-actions">
+              {!notFound ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setRetryKey((value) => value + 1)}
+                >
+                  {t("Reintenta")}
+                </button>
+              ) : null}
+              <a className="btn btn-ghost" href="/">
+                {t("Torna a l'inici")}
+              </a>
+            </div>
+          </section>
         ) : data ? (
           <>
             <section className="public-hero" aria-labelledby="public-library-title">
               <div className="public-hero-copy">
-                <p className="eyebrow">{t("Biblioteca pública")}</p>
-                <h1 id="public-library-title" className="public-title">
+                <p className="page-eyebrow">{t("Biblioteca pública")}</p>
+                <h1 id="public-library-title" className="page-title" tabIndex={-1}>
                   {data.owner.name}
                 </h1>
-                <p className="public-sub">
+                <p className="page-description">
                   {t("Col·lecció de videojocs físics i digitals")} ·{" "}
                   <span className="mono">/u/{data.slug}</span>
                 </p>
               </div>
-              <div className="stats" aria-label={t("Resum de la biblioteca pública")}>
+              <div className="summary-strip" aria-label={t("Resum de la biblioteca pública")}>
                 <div className="stat">
                   <span className="stat-value">{stats.total}</span>
                   <span className="stat-label">{t("jocs")}</span>
@@ -236,86 +202,83 @@ export function PublicLibrary({ slug }: { slug: string }) {
               </div>
             </section>
 
-            <section
-              className="panel library-panel"
-              aria-label={t("Jocs de la biblioteca pública")}
-            >
+            <section className="page-section" aria-label={t("Jocs de la biblioteca pública")}>
               {items.length > 0 ? (
                 <ValuationCard mode="public" slug={slug} refreshKey={valuationKey} />
               ) : null}
 
-              <div className="library-tools">
-                <div className="search-control">
-                  <svg className="search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                    <circle cx="8.5" cy="8.5" r="5.25" stroke="currentColor" strokeWidth="1.5" />
-                    <path
-                      d="m12.5 12.5 4 4"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  <input
-                    className="input search-input"
-                    type="search"
-                    placeholder={t(
-                      "Filtrar per títol, plataforma, regió, condició o gènere…",
-                    )}
-                    value={filter}
-                    onChange={(event) => setFilter(event.target.value)}
-                    aria-label={t("Filtrar biblioteca pública")}
-                  />
-                </div>
-                <LibrarySortControls
-                  idPrefix="public-library"
-                  sortBy={sortBy}
-                  direction={sortDirection}
-                  onSortByChange={setSortBy}
-                  onDirectionToggle={() =>
-                    setSortDirection((previous) => (previous === "asc" ? "desc" : "asc"))
-                  }
-                />
-              </div>
-
               {items.length > 0 ? (
-                <PlatformOverview
-                  stats={platformStats}
-                  active={activePlatform}
-                  totalItems={items.length}
-                  onSelect={setPlatformFilter}
-                />
+                <>
+                  <div className="library-toolbar">
+                    <div className="search-field">
+                      <IconSearch size={18} className="search-field-icon" />
+                      <input
+                        className="input search-field-input"
+                        type="search"
+                        placeholder={t(
+                          "Filtrar per títol, plataforma, regió, condició o gènere…",
+                        )}
+                        value={filter}
+                        onChange={(event) => setFilter(event.target.value)}
+                        aria-label={t("Filtrar biblioteca pública")}
+                      />
+                    </div>
+                    <LibrarySortControls
+                      idPrefix="public-library"
+                      sortBy={sortBy}
+                      direction={sortDirection}
+                      onSortByChange={setSortBy}
+                      onDirectionToggle={() =>
+                        setSortDirection((previous) => (previous === "asc" ? "desc" : "asc"))
+                      }
+                    />
+                    {hasActiveFilters ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={() => {
+                          setFilter("");
+                          setPlatformFilter("all");
+                        }}
+                      >
+                        {t("Neteja els filtres")}
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <PlatformOverview
+                    stats={platformStats}
+                    active={activePlatform}
+                    totalItems={items.length}
+                    onSelect={setPlatformFilter}
+                  />
+                </>
               ) : null}
 
               {data.items.length === 0 ? (
-                <div className="empty">
-                  <div className="empty-icon" aria-hidden="true">
-                    🎮
-                  </div>
-                  <h3 className="empty-title">{t("Aquesta biblioteca encara no té jocs")}</h3>
-                  <p className="empty-text">
-                    {t("Torna-hi més tard per veure la col·lecció.")}
-                  </p>
-                </div>
+                <EmptyState
+                  icon={<IconGamepad size={32} />}
+                  title={t("Aquesta biblioteca encara no té jocs")}
+                  text={t("Torna-hi més tard per veure la col·lecció.")}
+                />
               ) : visible.length === 0 ? (
-                <div className="empty">
-                  <div className="empty-icon" aria-hidden="true">
-                    ⌕
-                  </div>
-                  <h3 className="empty-title">{t("Cap coincidència")}</h3>
-                  <p className="empty-text">
-                    {t("Prova una altra cerca o una altra plataforma.")}
-                  </p>
-                  <button
-                    type="button"
-                    className="btn ghost small"
-                    onClick={() => {
-                      setFilter("");
-                      setPlatformFilter("all");
-                    }}
-                  >
-                    {t("Neteja els filtres")}
-                  </button>
-                </div>
+                <EmptyState
+                  icon={<IconSearch size={30} />}
+                  title={t("Cap coincidència")}
+                  text={t("Prova una altra cerca o una altra plataforma.")}
+                  action={
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        setFilter("");
+                        setPlatformFilter("all");
+                      }}
+                    >
+                      {t("Neteja els filtres")}
+                    </button>
+                  }
+                />
               ) : (
                 <VirtualGrid
                   items={visible}
@@ -329,7 +292,7 @@ export function PublicLibrary({ slug }: { slug: string }) {
         ) : null}
       </main>
 
-      <footer className="footer">
+      <footer className="app-footer">
         <span>{t("GameShelf · Biblioteca pública")}</span>
         <span>{t("Només es mostren les dades públiques de la col·lecció")}</span>
       </footer>

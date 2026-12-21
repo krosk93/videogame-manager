@@ -11,10 +11,35 @@ interface Props {
   onClose: () => void;
 }
 
-const CAMERA_ERROR_KEY =
-  "No s'ha pogut obrir la càmera. Cal permís i un context segur (HTTPS o localhost).";
+const GENERIC_ERROR_KEY = "No s'ha pogut obrir la càmera. Pots introduir el codi manualment.";
+const PERMISSION_ERROR_KEY =
+  "Permís de càmera denegat. Activa'l al navegador o introdueix el codi manualment.";
+const INSECURE_ERROR_KEY =
+  "La càmera necessita HTTPS o localhost. Pots introduir el codi manualment.";
+const UNAVAILABLE_ERROR_KEY =
+  "No hi ha cap càmera disponible en aquest dispositiu. Pots introduir el codi manualment.";
 const SUCCESS_COOLDOWN_MS = 700;
 const DUPLICATE_WINDOW_MS = 3000;
+
+function cameraErrorKey(err: unknown): string | null {
+  if (!err || typeof err !== "object" || !("name" in err)) return null;
+  const name = String((err as { name?: unknown }).name ?? "");
+  if (
+    name === "NotAllowedError" ||
+    name === "PermissionDeniedError" ||
+    name === "SecurityError"
+  ) {
+    return PERMISSION_ERROR_KEY;
+  }
+  if (
+    name === "NotFoundError" ||
+    name === "DevicesNotFoundError" ||
+    name === "OverconstrainedError"
+  ) {
+    return UNAVAILABLE_ERROR_KEY;
+  }
+  return null;
+}
 
 export function Scanner({ id, active, continuous = false, onDetected, onClose }: Props) {
   const { t } = useI18n();
@@ -22,7 +47,7 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
   const callbackRef = useRef(onDetected);
   callbackRef.current = onDetected;
 
-  const [error, setError] = useState<string | null>(null);
+  const [errorKey, setErrorKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (!active) return;
@@ -37,9 +62,18 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
     let lastAt = 0;
     let paused = false;
 
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setError(t(CAMERA_ERROR_KEY));
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+      setErrorKey(INSECURE_ERROR_KEY);
       return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setErrorKey(UNAVAILABLE_ERROR_KEY);
+      return;
+    }
+
+    function stopStream() {
+      stream?.getTracks().forEach((track) => track.stop());
+      stream = null;
     }
 
     /** Returns true when the scanner should stop after this detection. */
@@ -86,7 +120,7 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
       });
 
       if (cancelled) {
-        stream.getTracks().forEach((track) => track.stop());
+        stopStream();
         return;
       }
 
@@ -170,22 +204,34 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
     }
 
     async function start() {
-      setError(null);
+      setErrorKey(null);
       try {
         if (typeof BarcodeDetector !== "undefined") {
           try {
             await startNative();
             return;
-          } catch {
-            stream?.getTracks().forEach((track) => track.stop());
-            stream = null;
+          } catch (err) {
+            stopStream();
             if (cancelled) return;
+            const classified = cameraErrorKey(err);
+            if (classified) {
+              setErrorKey(classified);
+              return;
+            }
           }
         }
         // iOS Safari (and any browser where native BarcodeDetector fails) uses ZXing.
-        await startZxingFallback();
-      } catch {
-        if (!cancelled) setError(t(CAMERA_ERROR_KEY));
+        try {
+          await startZxingFallback();
+        } catch (err) {
+          if (!cancelled) {
+            setErrorKey(cameraErrorKey(err) ?? GENERIC_ERROR_KEY);
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setErrorKey(cameraErrorKey(err) ?? GENERIC_ERROR_KEY);
+        }
       }
     }
 
@@ -195,7 +241,7 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
       if (resumeTimer !== undefined) window.clearTimeout(resumeTimer);
-      stream?.getTracks().forEach((track) => track.stop());
+      stopStream();
       try {
         zxingControls?.stop();
       } catch {
@@ -206,9 +252,11 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
 
   if (!active) return null;
 
+  const error = errorKey ? t(errorKey) : null;
+
   return (
     <div id={id} className="scanner" role="region" aria-label={t("Escàner de codis de barres")}>
-      <div className="scanner-frame">
+      <div className={`scanner-frame ${error ? "scanner-frame--error" : ""}`}>
         <video
           ref={videoRef}
           className="scanner-video"
@@ -216,7 +264,7 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
           playsInline
           aria-label={t("Vista de la càmera per escanejar codis")}
         />
-        <span className={`scanner-status ${error ? "error" : ""}`}>
+        <span className={`scanner-status ${error ? "is-error" : ""}`}>
           <span aria-hidden="true" />
           {error ? t("Càmera no disponible") : t("Càmera activa")}
         </span>
@@ -233,7 +281,7 @@ export function Scanner({ id, active, continuous = false, onDetected, onClose }:
             : t("Apunta la càmera al codi de barres de la caixa i mantén-lo dins el marc.")}
         </p>
       )}
-      <button type="button" className="btn ghost" onClick={onClose}>
+      <button type="button" className="btn btn-secondary btn-small" onClick={onClose}>
         {t("Tancar escàner")}
       </button>
     </div>

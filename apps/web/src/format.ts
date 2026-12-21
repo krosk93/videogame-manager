@@ -1,5 +1,3 @@
-import type { CSSProperties } from "react";
-
 export interface MetadataSourceInfo {
   label: string;
   className: string;
@@ -7,6 +5,8 @@ export interface MetadataSourceInfo {
 }
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
+
+export const COVER_HOSTS = ["images.igdb.com", "images.launchbox-app.com"] as const;
 
 export function metadataSourceInfo(
   source: string | null | undefined,
@@ -45,16 +45,33 @@ export function initials(name: string): string {
     .join("");
 }
 
-export function hueFor(id: string): number {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) % 360;
-  return hash;
+/**
+ * Only covers served from the CSP-allowed hosts or the same origin are rendered.
+ * Anything else falls back to the deterministic local placeholder.
+ */
+export function safeCoverUrl(url: string | null | undefined): string | null {
+  const value = url?.trim();
+  if (!value) return null;
+  if (value.startsWith("/") && !value.startsWith("//")) return value;
+  try {
+    const parsed = new URL(value, "https://gameshelf.invalid");
+    if (parsed.origin === "https://gameshelf.invalid") {
+      return parsed.pathname.startsWith("/") && !value.startsWith("//") ? value : null;
+    }
+    if (parsed.protocol !== "https:") return null;
+    return (COVER_HOSTS as readonly string[]).includes(parsed.hostname) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
-export function coverStyle(coverUrl: string | null, id: string): CSSProperties {
-  if (coverUrl) return {};
-  const hue = hueFor(id);
-  return {
-    background: `linear-gradient(145deg, hsl(${hue} 55% 34%), hsl(${(hue + 55) % 360} 60% 20%))`,
-  };
+export type PlaceholderTone = "cyan" | "magenta" | "yellow" | "neutral";
+
+export function placeholderTone(seed: string): PlaceholderTone {
+  const tones: PlaceholderTone[] = ["cyan", "magenta", "yellow", "neutral"];
+  let hash = 0;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+  }
+  return tones[hash % tones.length]!;
 }

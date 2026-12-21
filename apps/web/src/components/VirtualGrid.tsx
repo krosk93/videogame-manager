@@ -20,6 +20,7 @@ interface VirtualGridProps<T> {
   estimateRowHeight?: number;
   overscanPx?: number;
   virtualizeAfter?: number;
+  layout?: "grid" | "list";
 }
 
 interface VirtualRowProps {
@@ -27,11 +28,12 @@ interface VirtualRowProps {
   top: number;
   columns: number;
   gap: number;
+  isList: boolean;
   onMeasure: (index: number, height: number) => void;
   children: ReactNode;
 }
 
-function VirtualRow({ index, top, columns, gap, onMeasure, children }: VirtualRowProps) {
+function VirtualRow({ index, top, columns, gap, isList, onMeasure, children }: VirtualRowProps) {
   const ref = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
@@ -51,7 +53,7 @@ function VirtualRow({ index, top, columns, gap, onMeasure, children }: VirtualRo
   return (
     <div
       ref={ref}
-      className="virtual-row"
+      className={`virtual-row ${isList ? "virtual-row--list" : ""}`.trim()}
       style={{
         transform: `translateY(${top}px)`,
         gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
@@ -79,7 +81,9 @@ export function VirtualGrid<T>({
   estimateRowHeight = 360,
   overscanPx = 700,
   virtualizeAfter = 40,
+  layout = "grid",
 }: VirtualGridProps<T>) {
+  const isList = layout === "list";
   const shouldVirtualize = items.length > virtualizeAfter;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
@@ -88,9 +92,10 @@ export function VirtualGrid<T>({
 
   const columns = useMemo(() => {
     if (!shouldVirtualize) return 1;
+    if (isList) return 1;
     if (width <= 0) return 4;
     return Math.max(1, Math.floor((width + gap) / (minColumnWidth + gap)));
-  }, [shouldVirtualize, width, gap, minColumnWidth]);
+  }, [shouldVirtualize, width, gap, minColumnWidth, isList]);
 
   const rows = useMemo(() => {
     if (!shouldVirtualize) return [];
@@ -211,7 +216,7 @@ export function VirtualGrid<T>({
 
   if (!shouldVirtualize) {
     return (
-      <div className={className} aria-label={ariaLabel}>
+      <div className={className} aria-label={ariaLabel} role="list">
         {items.map((item, index) => (
           <Fragment key={getKey(item, index)}>
             {renderItem(item, index)}
@@ -228,9 +233,10 @@ export function VirtualGrid<T>({
   return (
     <div
       ref={containerRef}
-      className="virtual-grid"
+      className={`virtual-grid ${isList ? "virtual-grid--list" : ""}`.trim()}
       style={{ height: totalHeight }}
       aria-label={ariaLabel}
+      role="list"
     >
       {visibleRows.map((row, rowOffset) => {
         const rowIndex = safeStart + rowOffset;
@@ -241,6 +247,7 @@ export function VirtualGrid<T>({
             top={offsets[rowIndex] ?? 0}
             columns={columns}
             gap={gap}
+            isList={isList}
             onMeasure={handleMeasure}
           >
             {row.map((item, columnIndex) => (

@@ -30,7 +30,8 @@ Code comments/types are mixed English/Catalan.
 - `docker compose config -q` — validates compose after infra/env edits.
 
 Tests use in-memory SQLite and fake providers; no network or LaunchBox DB is required.
-`apps/web` has no test script; verify web changes with `typecheck` + `build`.
+`apps/web` runs pure-logic Vitest tests (`pnpm --filter @vgm/web test`) and keeps
+`typecheck` + `build` as production gates.
 
 ## Layout / wiring
 
@@ -44,13 +45,22 @@ Tests use in-memory SQLite and fake providers; no network or LaunchBox DB is req
   adds, metadata enrichment. `apps/api/src/pricing.ts` — CSV price import/matching/valuation.
 - `apps/api/src/search.ts` — derived search index service (LaunchBox sync, canonical games,
   manual aliases, title resolution, platform cache for batch matching).
-- `apps/web/src/App.tsx` — no router; reads `window.location` manually for `/u/:slug` and
-  `/register?invite=...`. Vite dev proxies `/api`; Nginx production web container is **static
-  only** and does not proxy the API.
+- `apps/web/src/App.tsx` — History API router backed by `apps/web/src/routes.ts` for
+  `/`, `/library`, `/wishlist`, `/share`, `/admin`, plus public `/u/:slug` and
+  `/register?invite=...`; unknown paths replace to `/`, and guards keep non-admin users
+  away from `/admin` without calling admin endpoints. Vite dev proxies `/api`; Nginx
+  production web container is **static only** and does not proxy the API.
 - `apps/web/src/i18n.tsx` — `I18nProvider`/`useI18n()` (`t`, date/number/money formatters),
   browser/localStorage (`vgm.lang`) language detection, `LanguageSwitcher`, and
   `translateText` used by `api.ts` for server messages. `locales/es.ts`/`en.ts` keyed by
   Catalan source strings (with `{name}` placeholders); condition/platform display uses `t`.
+  `apps/web/test/i18n.test.ts` checks every literal `t()` key exists in both dictionaries.
+- `apps/web/src/styles/` — modular CSS (`tokens`, `base`, `layout`, `components`, `views`)
+  imported from `styles.css`; pixel font `public/fonts/press-start-2p.woff2` + OFL license
+  is local (no CDN). Only `vgm.lang` and `vgm.libraryView` (`grid`|`list`) may use
+  `localStorage`; no tokens are kept client-side. `ui.tsx` owns Modal/ConfirmDialog/Toast
+  primitives, `Shell.tsx` the HUD + mobile dock, `AddGame.tsx` the modal/sheet flow and
+  dedicated rapid-scan view, and `Library.tsx`/`GameCards.tsx` grid+list cards.
 - `packages/db` — Drizzle schema (`schema.ts`), idempotent raw SQL migrations (`migrate.ts`),
   seed, SQLite opener (`openDatabase` returns both Drizzle `db` and raw `sqlite`).
 - `packages/providers` — GTIN validation, barcode/IGDB/Title Screen providers, platform
@@ -122,8 +132,8 @@ Tests use in-memory SQLite and fake providers; no network or LaunchBox DB is req
 - `/search` tries fuzzy LaunchBox index first, then metadata providers (IGDB), then local
   canonical `game` docs. `GameMetadataProvider` optionally implements `getGamesByIds` for
   mapping LaunchBox index hits to full metadata.
-- Nginx SPA fallback serves `index.html` for direct links; `App.tsx` handles `/u/:slug` and
-  `/register?invite=...` via `window.location`.
+- Nginx SPA fallback serves `index.html` for direct links; `App.tsx`/`routes.ts` handle
+  `/u/:slug` and `/register?invite=...` alongside the authenticated History routes.
 
 ## Docker / deploy
 

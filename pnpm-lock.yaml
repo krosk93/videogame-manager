@@ -94,6 +94,9 @@ importers:
       vite:
         specifier: 7.3.8
         version: 7.3.8(@types/node@22.20.8)(tsx@4.23.16)
+      vitest:
+        specifier: 3.2.7
+        version: 3.2.7(@types/node@22.20.8)(tsx@4.23.16)
 
   packages/db:
     dependencies:

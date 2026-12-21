@@ -256,16 +256,6 @@ export class ApiError extends Error {
   }
 }
 
-// Remove tokens stored by older versions. Sessions now live in an HttpOnly
-// cookie and are never accessible to JavaScript.
-if (typeof window !== "undefined") {
-  try {
-    window.localStorage.removeItem("vgm.token");
-  } catch {
-    // Ignore unavailable localStorage.
-  }
-}
-
 import { apiUrl } from "./runtimeConfig";
 import { translateText } from "./i18n";
 

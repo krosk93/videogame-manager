@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type RegistrationMode, type User } from "../api";
 import { LanguageSwitcher, useI18n } from "../i18n";
+import { IconLibrary, IconSearch, IconShare } from "./Icons";
 import { LogoMark } from "./Logo";
 
 interface Props {
@@ -50,15 +51,17 @@ export function AuthScreen({
   }, []);
 
   const registrationClosed = registrationLoaded && registrationMode === "closed";
+  const registrationBlocked = registrationClosed || !registrationLoaded;
 
   function switchMode(next: Mode) {
-    if (next === "register" && (registrationClosed || !registrationLoaded)) return;
+    if (next === "register" && registrationBlocked) return;
     setMode(next);
     setError(null);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (mode === "register" && registrationBlocked) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -81,109 +84,112 @@ export function AuthScreen({
 
   return (
     <main className="auth-shell">
-      <LanguageSwitcher floating />
-      <section className="auth-intro" aria-labelledby="auth-title">
-        <div className="auth-brand">
-          <div className="brand-mark">
-            <LogoMark size={48} />
+      <div className="auth-topbar">
+        <div className="brand">
+          <LogoMark size={34} />
+          <span className="brand-copy">
+            <span className="brand-title">GameShelf</span>
+            <span className="brand-subtitle">{t("Prestatgeria arcade")}</span>
+          </span>
+        </div>
+        <LanguageSwitcher />
+      </div>
+
+      <div className="auth-grid">
+        <section className="auth-intro" aria-labelledby="auth-title">
+          <div className="auth-brand">
+            <div className="brand-mark">
+              <LogoMark size={56} />
+            </div>
+            <div>
+              <p className="page-eyebrow">{t("Biblioteca unificada")}</p>
+              <h1 id="auth-title" className="auth-title">
+                GameShelf
+              </h1>
+              <p className="auth-sub">
+                {t("Físics i digitals, totes les plataformes, una sola prestatgeria.")}
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="eyebrow">{t("Biblioteca unificada")}</p>
-            <h1 id="auth-title" className="auth-title">
-              GameShelf
-            </h1>
-            <p className="auth-sub">
-              {t("Físics i digitals, totes les plataformes, una sola prestatgeria.")}
+
+          <ul className="auth-features" aria-label={t("Què pots fer amb GameShelf")}>
+            <li>
+              <span className="feature-icon" aria-hidden="true">
+                <IconSearch size={18} />
+              </span>
+              <span>
+                <strong>{t("Troba els teus jocs")}</strong>
+                <small>{t("Cerca per codi de barres o per nom.")}</small>
+              </span>
+            </li>
+            <li>
+              <span className="feature-icon" aria-hidden="true">
+                <IconLibrary size={18} />
+              </span>
+              <span>
+                <strong>{t("Ordena la col·lecció")}</strong>
+                <small>{t("Filtra per plataforma, format i condició.")}</small>
+              </span>
+            </li>
+            <li>
+              <span className="feature-icon" aria-hidden="true">
+                <IconShare size={18} />
+              </span>
+              <span>
+                <strong>{t("Comparteix a la teva manera")}</strong>
+                <small>{t("La biblioteca és privada fins que la facis pública.")}</small>
+              </span>
+            </li>
+          </ul>
+        </section>
+
+        <section className="auth-card panel" aria-labelledby="auth-card-title">
+          <div className="auth-card-head">
+            <p className="page-eyebrow">{t("El teu espai")}</p>
+            <h2 id="auth-card-title" className="section-title">
+              {mode === "login" ? t("Benvingut de nou") : t("Comença la teva col·lecció")}
+            </h2>
+            <p className="page-description">
+              {mode === "login"
+                ? t("Entra per continuar gestionant la teva biblioteca.")
+                : t("Crea un compte per guardar i organitzar els teus jocs.")}
             </p>
           </div>
-        </div>
 
-        <ul
-          className="auth-features"
-          aria-label={t("Què pots fer amb GameShelf")}
-        >
-          <li>
-            <span className="feature-check" aria-hidden="true">
-              ✓
-            </span>
-            <span>
-              <strong>{t("Troba els teus jocs")}</strong>
-              <small>{t("Cerca per codi de barres o per nom.")}</small>
-            </span>
-          </li>
-          <li>
-            <span className="feature-check" aria-hidden="true">
-              ✓
-            </span>
-            <span>
-              <strong>{t("Ordena la col·lecció")}</strong>
-              <small>{t("Filtra per plataforma, format i condició.")}</small>
-            </span>
-          </li>
-          <li>
-            <span className="feature-check" aria-hidden="true">
-              ✓
-            </span>
-            <span>
-              <strong>{t("Comparteix a la teva manera")}</strong>
-              <small>{t("La biblioteca és privada fins que la facis pública.")}</small>
-            </span>
-          </li>
-        </ul>
-      </section>
+          <div className="segmented" role="group" aria-label={t("Autenticació")}>
+            <button
+              type="button"
+              className={`segment ${mode === "login" ? "is-active" : ""}`}
+              aria-pressed={mode === "login"}
+              onClick={() => switchMode("login")}
+            >
+              {t("Inicia sessió")}
+            </button>
+            <button
+              type="button"
+              className={`segment ${mode === "register" ? "is-active" : ""}`}
+              aria-pressed={mode === "register"}
+              onClick={() => switchMode("register")}
+              disabled={registrationBlocked}
+              aria-describedby={
+                !registrationLoaded || registrationClosed ? "auth-registration-status" : undefined
+              }
+              title={registrationClosed ? t("El registre està tancat") : undefined}
+            >
+              {t("Crea un compte")}
+            </button>
+          </div>
 
-      <section className="auth-card" aria-labelledby="auth-card-title">
-        <div className="auth-card-head">
-          <p className="eyebrow">{t("El teu espai")}</p>
-          <h2 id="auth-card-title">
-            {mode === "login" ? t("Benvingut de nou") : t("Comença la teva col·lecció")}
-          </h2>
-          <p>
-            {mode === "login"
-              ? t("Entra per continuar gestionant la teva biblioteca.")
-              : t("Crea un compte per guardar i organitzar els teus jocs.")}
-          </p>
-        </div>
+          {!registrationLoaded ? (
+            <p id="auth-registration-status" className="hint" role="status">
+              {t("Comprovant el mode de registre…")}
+            </p>
+          ) : registrationClosed ? (
+            <p id="auth-registration-status" className="hint" role="status">
+              {t("El registre de nous comptes està tancat en aquest moment.")}
+            </p>
+          ) : null}
 
-        <div className="segmented" role="tablist" aria-label={t("Autenticació")}>
-          <button
-            id="auth-login-tab"
-            type="button"
-            role="tab"
-            aria-selected={mode === "login"}
-            aria-controls="auth-panel"
-            className={`segment ${mode === "login" ? "active" : ""}`}
-            onClick={() => switchMode("login")}
-          >
-            {t("Inicia sessió")}
-          </button>
-          <button
-            id="auth-register-tab"
-            type="button"
-            role="tab"
-            aria-selected={mode === "register"}
-            aria-controls="auth-panel"
-            className={`segment ${mode === "register" ? "active" : ""}`}
-            onClick={() => switchMode("register")}
-            disabled={!registrationLoaded || registrationClosed}
-            title={registrationClosed ? t("El registre està tancat") : undefined}
-          >
-            {t("Crea un compte")}
-          </button>
-        </div>
-
-        {registrationClosed ? (
-          <p className="hint" role="status">
-            {t("El registre de nous comptes està tancat en aquest moment.")}
-          </p>
-        ) : null}
-
-        <div
-          id="auth-panel"
-          className="auth-panel"
-          role="tabpanel"
-          aria-labelledby={`auth-${mode}-tab`}
-        >
           <form className="form" onSubmit={handleSubmit} aria-busy={submitting}>
             {mode === "register" && registrationMode === "invite" ? (
               <div className="field">
@@ -202,7 +208,9 @@ export function AuthScreen({
                   onChange={(event) => setInvite(event.target.value)}
                 />
                 <p className="hint">
-                  {t("El registre és només per invitació. Cada enllaç només es pot fer servir un cop.")}
+                  {t(
+                    "El registre és només per invitació. Cada enllaç només es pot fer servir un cop.",
+                  )}
                 </p>
               </div>
             ) : null}
@@ -252,7 +260,9 @@ export function AuthScreen({
                 autoComplete={mode === "login" ? "current-password" : "new-password"}
                 required
                 minLength={mode === "register" ? 8 : undefined}
-                placeholder={mode === "register" ? t("Mínim 8 caràcters") : t("La teva contrasenya")}
+                placeholder={
+                  mode === "register" ? t("Mínim 8 caràcters") : t("La teva contrasenya")
+                }
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
               />
@@ -266,9 +276,9 @@ export function AuthScreen({
 
             <button
               type="submit"
-              className="btn primary full"
-              disabled={submitting}
-              aria-busy={submitting}
+              className="btn btn-primary btn-full"
+              disabled={submitting || (mode === "register" && registrationBlocked)}
+              aria-busy={submitting || undefined}
             >
               {submitting ? <span className="button-spinner" aria-hidden="true" /> : null}
               {submitting
@@ -278,12 +288,14 @@ export function AuthScreen({
                   : t("Crea el compte")}
             </button>
           </form>
-        </div>
 
-        <p className="auth-foot">
-          {t("Cada usuari té la seva pròpia biblioteca. Les dades del catàleg (codis de barres, jocs) es comparteixen i es guarden a SQLite per evitar crides repetides a APIs externes.")}
-        </p>
-      </section>
+          <p className="auth-foot">
+            {t(
+              "Cada usuari té la seva pròpia biblioteca. Les dades del catàleg (codis de barres, jocs) es comparteixen i es guarden a SQLite per evitar crides repetides a APIs externes.",
+            )}
+          </p>
+        </section>
+      </div>
     </main>
   );
 }

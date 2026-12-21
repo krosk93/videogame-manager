@@ -36,7 +36,7 @@ add_header X-Content-Type-Options "nosniff" always;
 add_header X-Frame-Options "DENY" always;
 add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 add_header Permissions-Policy "camera=(self), microphone=(), geolocation=()" always;
-add_header Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data: https://images.igdb.com https://images.launchbox-app.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ${CONNECT_SRC}" always;
+add_header Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data: https://images.igdb.com https://images.launchbox-app.com; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ${CONNECT_SRC}" always;
 EOF
 
 echo "[vgm] Frontend API base URL: ${API_BASE:-<origin root>}"

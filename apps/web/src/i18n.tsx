@@ -190,7 +190,7 @@ export function LanguageSwitcher({ floating = false }: { floating?: boolean }) {
     <label className={`lang-switcher ${floating ? "floating" : ""}`}>
       <span className="sr-only">{t("Idioma")}</span>
       <select
-        className="input compact lang-select"
+        className="input input--compact lang-select"
         value={language}
         onChange={(event) => setLanguage(event.target.value as Language)}
         aria-label={t("Idioma")}

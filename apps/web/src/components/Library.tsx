@@ -1,36 +1,76 @@
 import { useMemo, useState } from "react";
-import { canonicalizePlatform } from "@vgm/providers";
 import type { LibraryItem } from "../api";
-import { coverStyle, initials, metadataSourceInfo } from "../format";
 import { useI18n } from "../i18n";
 import {
-  sortLibraryItems,
-  type LibrarySortDirection,
-  type LibrarySortKey,
-} from "../librarySort";
+  filterLibraryItems,
+  summarizeLibraryItems,
+  type OwnershipFilter,
+} from "../libraryFilter";
+import type { LibrarySortDirection, LibrarySortKey } from "../librarySort";
+import { sortLibraryItems } from "../librarySort";
+import { writeLibraryView, type LibraryView } from "../libraryView";
 import { computePlatformStats } from "../platformStats";
 import { EditItemModal } from "./EditItemModal";
+import { LibraryGameCard, LibraryGameRow } from "./GameCards";
+import {
+  IconFilter,
+  IconGamepad,
+  IconGrid,
+  IconList,
+  IconPlus,
+  IconSearch,
+} from "./Icons";
 import { LibrarySortControls } from "./LibrarySortControls";
 import { PlatformOverview } from "./PlatformOverview";
+import {
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  InlineLoading,
+  PageHeader,
+  SegmentedControl,
+  SkeletonCard,
+} from "./ui";
 import { ValuationCard } from "./ValuationCard";
 import { VirtualGrid } from "./VirtualGrid";
+
+export interface LibraryViewState {
+  query: string;
+  platform: string;
+  ownership: OwnershipFilter;
+  sortBy: LibrarySortKey;
+  sortDirection: LibrarySortDirection;
+  view: LibraryView;
+}
 
 interface Props {
   items: LibraryItem[];
   platformTotals: Record<string, number>;
   loading: boolean;
   error?: string | null;
+  state: LibraryViewState;
+  onStateChange: (updater: (previous: LibraryViewState) => LibraryViewState) => void;
   onDelete: (id: string) => Promise<void>;
   onUpdated: (item: LibraryItem) => void;
+  onOpenAdd: () => void;
+  onRetry: () => void;
 }
 
-export function Library({ items, platformTotals, loading, error, onDelete, onUpdated }: Props) {
-  const { t, formatMoney } = useI18n();
-  const [filter, setFilter] = useState("");
-  const [platformFilter, setPlatformFilter] = useState("all");
-  const [sortBy, setSortBy] = useState<LibrarySortKey>("name");
-  const [sortDirection, setSortDirection] = useState<LibrarySortDirection>("asc");
+export function Library({
+  items,
+  platformTotals,
+  loading,
+  error,
+  state,
+  onStateChange,
+  onDelete,
+  onUpdated,
+  onOpenAdd,
+  onRetry,
+}: Props) {
+  const { t } = useI18n();
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<LibraryItem | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [editing, setEditing] = useState<LibraryItem | null>(null);
 
@@ -49,74 +89,79 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
     [items],
   );
   const activePlatform =
-    platformFilter !== "all" && platformStats.some((stat) => stat.platform === platformFilter)
-      ? platformFilter
+    state.platform !== "all" && platformStats.some((stat) => stat.platform === state.platform)
+      ? state.platform
       : "all";
 
-  const filtered = useMemo(() => {
-    const byPlatform =
-      activePlatform === "all"
-        ? items
-        : items.filter(
-            (item) =>
-              (canonicalizePlatform(item.platform) ?? item.platform) === activePlatform,
-          );
-    const query = filter.trim().toLowerCase();
-    if (!query) return byPlatform;
-    return byPlatform.filter((item) =>
-      [
-        item.game.name,
-        item.product?.title ?? "",
-        item.platform,
-        item.region ?? "",
-        item.condition ?? "",
-        item.notes ?? "",
-        item.product?.gtin ?? "",
-      ].some((value) => value.toLowerCase().includes(query)),
-    );
-  }, [items, filter, activePlatform]);
-
-  const stats = useMemo(
-    () => ({
-      total: filtered.length,
-      physical: filtered.filter((item) => item.ownership === "physical").length,
-      digital: filtered.filter((item) => item.ownership === "digital").length,
-      games: new Set(filtered.map((item) => item.game.id)).size,
-    }),
-    [filtered],
+  const filtered = useMemo(
+    () =>
+      filterLibraryItems(items, {
+        query: state.query,
+        platform: activePlatform,
+        ownership: state.ownership,
+      }),
+    [items, state.query, activePlatform, state.ownership],
   );
+
+  const stats = useMemo(() => summarizeLibraryItems(filtered), [filtered]);
 
   const visible = useMemo(
-    () => sortLibraryItems(filtered, sortBy, sortDirection),
-    [filtered, sortBy, sortDirection],
+    () => sortLibraryItems(filtered, state.sortBy, state.sortDirection),
+    [filtered, state.sortBy, state.sortDirection],
   );
 
-  async function handleDelete(item: LibraryItem) {
-    if (deletingId) return;
-    const ok = window.confirm(t("Eliminar «{name}» de la biblioteca?", { name: item.game.name }));
-    if (!ok) return;
-    setDeletingId(item.id);
+  const hasActiveFilters =
+    state.query.trim().length > 0 ||
+    activePlatform !== "all" ||
+    state.ownership !== "all";
+
+  function clearFilters() {
+    onStateChange((previous) => ({
+      ...previous,
+      query: "",
+      platform: "all",
+      ownership: "all",
+    }));
+  }
+
+  function changeView(view: LibraryView) {
+    onStateChange((previous) => ({ ...previous, view }));
+    writeLibraryView(view);
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete || deletingId) return;
+    setDeletingId(pendingDelete.id);
     setDeleteError(null);
     try {
-      await onDelete(item.id);
+      await onDelete(pendingDelete.id);
+      setPendingDelete(null);
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : t("No s'ha pogut eliminar"));
+      setDeleteError(
+        err instanceof Error ? err.message : t("No s'ha pogut eliminar el joc"),
+      );
     } finally {
       setDeletingId(null);
     }
   }
 
+  const initialLoading = loading && items.length === 0;
+
   return (
-    <section className="panel library-panel" aria-labelledby="library-title" aria-busy={loading}>
-      <div className="panel-head library-head">
-        <div className="panel-copy">
-          <p className="eyebrow">{t("Col·lecció")}</p>
-          <h2 id="library-title" className="panel-title">
-            {t("La meva biblioteca")}
-          </h2>
-          <p className="panel-description">{t("Cerca, filtra i gestiona tots els teus jocs.")}</p>
-        </div>
-        <div className="stats" aria-label={t("Resum de la biblioteca")}>
+    <section
+      className="page-section library-panel"
+      aria-labelledby="library-title"
+      aria-busy={loading || deletingId !== null}
+    >
+      <PageHeader
+        eyebrow={t("Col·lecció")}
+        title={t("La meva biblioteca")}
+        titleId="library-title"
+        description={t("Cerca, filtra i gestiona tots els teus jocs.")}
+      />
+
+      {items.length > 0 ? (
+        <div className="summary-strip" aria-label={t("Resum de la biblioteca")}>
           <div className="stat">
             <span className="stat-value">{stats.total}</span>
             <span className="stat-label">{t("jocs")}</span>
@@ -134,204 +179,175 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
             <span className="stat-label">{t("digitals")}</span>
           </div>
         </div>
-      </div>
+      ) : null}
 
       {items.length > 0 ? <ValuationCard mode="library" refreshKey={valuationKey} /> : null}
 
-      <div className="library-tools">
-        <div className="search-control">
-          <svg className="search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <circle cx="8.5" cy="8.5" r="5.25" stroke="currentColor" strokeWidth="1.5" />
-            <path d="m12.5 12.5 4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-          <input
-            className="input search-input"
-            type="search"
-            placeholder={t("Filtrar per títol, plataforma, regió, notes o codi…")}
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            aria-label={t("Filtrar biblioteca")}
+      {items.length > 0 ? (
+        <div className="library-toolbar">
+          <div className="search-field">
+            <IconSearch size={18} className="search-field-icon" />
+            <input
+              className="input search-field-input"
+              type="search"
+              placeholder={t("Filtrar per títol, plataforma, regió, notes o codi…")}
+              value={state.query}
+              onChange={(event) =>
+                onStateChange((previous) => ({ ...previous, query: event.target.value }))
+              }
+              aria-label={t("Filtrar biblioteca")}
+            />
+          </div>
+          <LibrarySortControls
+            idPrefix="library"
+            sortBy={state.sortBy}
+            direction={state.sortDirection}
+            onSortByChange={(sortBy) =>
+              onStateChange((previous) => ({ ...previous, sortBy }))
+            }
+            onDirectionToggle={() =>
+              onStateChange((previous) => ({
+                ...previous,
+                sortDirection: previous.sortDirection === "asc" ? "desc" : "asc",
+              }))
+            }
           />
+          <div className="toolbar-secondary">
+            <div className="filter-group">
+              <span className="label">{t("Propietat")}</span>
+              <SegmentedControl
+                ariaLabel={t("Filtrar per propietat")}
+                value={state.ownership}
+                onChange={(ownership) =>
+                  onStateChange((previous) => ({ ...previous, ownership }))
+                }
+                options={[
+                  { value: "all", label: t("Tots") },
+                  { value: "physical", label: t("Físic") },
+                  { value: "digital", label: t("Digital") },
+                ]}
+              />
+            </div>
+            <div className="filter-group">
+              <span className="label">{t("Vista")}</span>
+              <SegmentedControl
+                ariaLabel={t("Mode de visualització")}
+                value={state.view}
+                onChange={changeView}
+                options={[
+                  {
+                    value: "grid",
+                    label: t("Graella"),
+                    icon: <IconGrid size={16} />,
+                  },
+                  {
+                    value: "list",
+                    label: t("Llista"),
+                    icon: <IconList size={16} />,
+                  },
+                ]}
+              />
+            </div>
+            {hasActiveFilters ? (
+              <button type="button" className="btn btn-ghost btn-small clear-filters" onClick={clearFilters}>
+                <IconFilter size={15} />
+                {t("Neteja els filtres")}
+              </button>
+            ) : null}
+          </div>
         </div>
-        <LibrarySortControls
-          idPrefix="library"
-          sortBy={sortBy}
-          direction={sortDirection}
-          onSortByChange={setSortBy}
-          onDirectionToggle={() =>
-            setSortDirection((previous) => (previous === "asc" ? "desc" : "asc"))
-          }
-        />
-      </div>
+      ) : null}
 
       {items.length > 0 ? (
         <PlatformOverview
           stats={platformStats}
           active={activePlatform}
           totalItems={items.length}
-          onSelect={setPlatformFilter}
+          onSelect={(platform) =>
+            onStateChange((previous) => ({ ...previous, platform }))
+          }
         />
       ) : null}
 
-      {error ? (
-        <div className="error-banner" role="alert">
-          {error}
-        </div>
+      {error && items.length === 0 && !loading ? (
+        <ErrorState
+          title={t("No s'ha pogut carregar la biblioteca")}
+          message={
+            error ||
+            t("No s'ha pogut carregar la biblioteca. Torna-ho a provar; la partida no s'ha perdut.")
+          }
+          retryLabel={t("Reintenta")}
+          onRetry={onRetry}
+        />
       ) : null}
-      {deleteError ? (
+
+      {error && items.length > 0 ? (
         <div className="error-banner" role="alert">
-          {deleteError}
+          <span>{error}</span>
+          <button type="button" className="btn btn-ghost btn-small" onClick={onRetry}>
+            {t("Reintenta")}
+          </button>
         </div>
       ) : null}
 
-      {loading ? (
+      {initialLoading ? (
         <>
-          <div className="loading-row library-loading" role="status">
-            <div className="spinner" aria-hidden="true" />
-            <span>{t("Carregant la teva col·lecció…")}</span>
-          </div>
+          <InlineLoading label={t("Carregant la teva col·lecció…")} />
           <div className="items-grid" aria-hidden="true">
-            {Array.from({ length: 4 }).map((_, index) => (
-              <div key={index} className="game-card skeleton-card">
-                <div className="cover skeleton" />
-                <div className="card-body">
-                  <div className="skeleton-line skeleton" />
-                  <div className="skeleton-line short skeleton" />
-                  <div className="skeleton-line skeleton-badge skeleton" />
-                </div>
-              </div>
+            {Array.from({ length: 6 }).map((_, index) => (
+              <SkeletonCard key={index} />
             ))}
           </div>
         </>
-      ) : items.length === 0 ? (
-        <div className="empty">
-          <div className="empty-icon" aria-hidden="true">
-            🎮
-          </div>
-          <h3 className="empty-title">{t("Encara no hi ha cap joc")}</h3>
-          <p className="empty-text">
-            {t(
-              "Afegeix el primer joc amb un codi de barres o una cerca per nom. També pots completar les dades manualment si no apareix al catàleg.",
-            )}
-          </p>
-        </div>
+      ) : error && items.length === 0 ? null : items.length === 0 ? (
+        <EmptyState
+          icon={<IconGamepad size={34} />}
+          title={t("La prestatgeria encara està buida")}
+          text={t("Insereix la primera moneda: afegeix un joc o escaneja'n el codi.")}
+          action={
+            <button type="button" className="btn btn-primary" onClick={onOpenAdd}>
+              <IconPlus size={16} />
+              {t("Afegir un joc")}
+            </button>
+          }
+        />
       ) : visible.length === 0 ? (
-        <div className="empty">
-          <div className="empty-icon" aria-hidden="true">
-            ⌕
-          </div>
-          <h3 className="empty-title">{t("Cap coincidència")}</h3>
-          <p className="empty-text">{t("Prova una altra cerca o una altra plataforma.")}</p>
-          <button
-            type="button"
-            className="btn ghost small"
-            onClick={() => {
-              setFilter("");
-              setPlatformFilter("all");
-            }}
-          >
-            {t("Neteja els filtres")}
-          </button>
-        </div>
+        <EmptyState
+          icon={<IconSearch size={30} />}
+          title={t("Cap coincidència")}
+          text={t("Els filtres actuals no retornen cap joc. Neteja'ls per tornar a veure la col·lecció.")}
+          action={
+            <button type="button" className="btn btn-secondary" onClick={clearFilters}>
+              {t("Neteja els filtres")}
+            </button>
+          }
+        />
       ) : (
         <VirtualGrid
           items={visible}
           getKey={(item) => item.id}
+          className={state.view === "list" ? "game-list" : "items-grid"}
+          layout={state.view}
+          minColumnWidth={210}
+          gap={state.view === "list" ? 8 : 16}
+          estimateRowHeight={state.view === "list" ? 112 : 376}
           ariaLabel={t("Jocs de la biblioteca")}
           renderItem={(item) => {
             const deleting = deletingId === item.id;
-            const meta = metadataSourceInfo(item.game.metadataSource, t);
-            return (
-              <article
-                className={`game-card ${deleting ? "removing" : ""}`}
-                aria-busy={deleting}
-              >
-                <div
-                  className="cover"
-                  style={coverStyle(item.game.coverUrl, item.game.id)}
-                  aria-hidden="true"
-                >
-                  {item.game.coverUrl ? (
-                    <img src={item.game.coverUrl} alt="" loading="lazy" />
-                  ) : (
-                    <span className="cover-initials">{initials(item.game.name)}</span>
-                  )}
-                </div>
-                <div className="card-body">
-                  <div className="card-head">
-                    <h3 className="card-title" title={item.game.name}>
-                      {item.game.name}
-                    </h3>
-                    <div className="card-actions">
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        onClick={() => setEditing(item)}
-                        disabled={Boolean(deletingId)}
-                        aria-label={t("Editar {name}", { name: item.game.name })}
-                        title={t("Editar joc")}
-                      >
-                        ✎
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn danger"
-                        onClick={() => void handleDelete(item)}
-                        disabled={Boolean(deletingId)}
-                        aria-label={t("Eliminar {name}", { name: item.game.name })}
-                        title={t("Eliminar de la biblioteca")}
-                      >
-                        {deleting ? "…" : "✕"}
-                      </button>
-                    </div>
-                  </div>
-                  {item.product && item.product.title !== item.game.name ? (
-                    <p className="alt-title">{item.product.title}</p>
-                  ) : null}
-
-                  <div className="badges">
-                    <span className={`badge ${item.ownership === "physical" ? "physical" : "digital"}`}>
-                      {t(item.ownership === "physical" ? "Físic" : "Digital")}
-                    </span>
-                    <span className="badge platform">{t(item.platform)}</span>
-                    {item.region ? <span className="badge subtle">{item.region}</span> : null}
-                    {item.condition ? (
-                      <span className="badge subtle">{t(item.condition)}</span>
-                    ) : null}
-                    {item.product?.verified ? (
-                      <span className="badge verified">{t("Verificat")}</span>
-                    ) : null}
-                    <span className={`badge ${meta.className}`} title={meta.title}>
-                      {meta.label}
-                    </span>
-                    {item.game.genres.slice(0, 2).map((genre) => (
-                      <span key={genre} className="badge subtle">
-                        {genre}
-                      </span>
-                    ))}
-                  </div>
-
-                  {item.product ? (
-                    <p className="meta-line">
-                      <span className="mono">{item.product.gtin}</span>
-                      {item.product.edition ? ` · ${item.product.edition}` : ""}
-                    </p>
-                  ) : (
-                    <p className="meta-line">
-                      {t("Sense codi de barres (afegit per nom o manualment)")}
-                    </p>
-                  )}
-
-                  {item.estimatedValueCents !== null ? (
-                    <p className="value-line">
-                      <span>{t("Valor estimat")}</span>
-                      <strong>{formatMoney(item.estimatedValueCents)}</strong>
-                    </p>
-                  ) : null}
-
-                  {item.notes ? <p className="notes">{item.notes}</p> : null}
-                </div>
-              </article>
+            const shared = {
+              item,
+              deleting,
+              actionsDisabled: deletingId !== null,
+              onEdit: () => setEditing(item),
+              onDelete: () => {
+                setDeleteError(null);
+                setPendingDelete(item);
+              },
+            };
+            return state.view === "list" ? (
+              <LibraryGameRow {...shared} />
+            ) : (
+              <LibraryGameCard {...shared} />
             );
           }}
         />
@@ -346,6 +362,26 @@ export function Library({ items, platformTotals, loading, error, onDelete, onUpd
           onSaved={(updated) => {
             onUpdated(updated as LibraryItem);
             setEditing(null);
+          }}
+        />
+      ) : null}
+
+      {pendingDelete ? (
+        <ConfirmDialog
+          title={t("Eliminar joc")}
+          message={t(
+            "Eliminar «{name}» de la biblioteca? Aquesta acció no es pot desfer.",
+            { name: pendingDelete.game.name },
+          )}
+          confirmLabel={t("Eliminar")}
+          cancelLabel={t("Cancel·lar")}
+          busy={deletingId === pendingDelete.id}
+          error={deleteError}
+          onConfirm={() => void confirmDelete()}
+          onClose={() => {
+            if (deletingId) return;
+            setPendingDelete(null);
+            setDeleteError(null);
           }}
         />
       ) : null}

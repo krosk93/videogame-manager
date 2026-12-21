@@ -38,11 +38,10 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
   }, [mode, slug, refreshKey]);
 
   if (error) {
-    if (mode === "public") return null;
     return (
-      <section className="valuation-card" aria-label={t("Valoració aproximada")}>
+      <section className="valuation-card valuation-card--muted" aria-label={t("Valoració aproximada")}>
         <div>
-          <p className="eyebrow">{t("Valoració aproximada")}</p>
+          <p className="page-eyebrow">{t("Valoració aproximada")}</p>
           <p className="valuation-note">{t("No s'ha pogut carregar la valoració.")}</p>
         </div>
       </section>
@@ -52,30 +51,31 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
   if (!valuation) {
     return (
       <section
-        className="valuation-card muted valuation-loading"
+        className="valuation-card valuation-card--muted"
         aria-label={t("Valoració aproximada")}
         aria-busy="true"
         role="status"
       >
         <div>
-          <p className="eyebrow">{t("Valoració aproximada")}</p>
+          <p className="page-eyebrow">{t("Valoració aproximada")}</p>
           <p className="valuation-note">{t("Consultant els preus…")}</p>
         </div>
-        <div className="spinner" aria-hidden="true" />
+        <span className="spinner" aria-hidden="true" />
       </section>
     );
   }
 
   if (!valuation.configured) {
-    if (mode === "public") return null;
     return (
-      <section className="valuation-card muted" aria-label={t("Valoració aproximada")}>
+      <section className="valuation-card valuation-card--muted" aria-label={t("Valoració aproximada")}>
         <div>
-          <p className="eyebrow">{t("Valoració aproximada")}</p>
+          <p className="page-eyebrow">{t("Valoració aproximada")}</p>
           <p className="valuation-note">
-            {t(
-              "Encara no s'ha carregat cap fitxer de preus. Un administrador pot pujar un CSV de preus des del panell d'administració.",
-            )}
+            {mode === "public"
+              ? t("Encara no hi ha preus configurats per valorar la col·lecció.")
+              : t(
+                  "Encara no s'ha carregat cap fitxer de preus. Un administrador pot pujar un CSV de preus des del panell d'administració.",
+                )}
           </p>
         </div>
       </section>
@@ -93,10 +93,8 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
       aria-label={t("Valoració aproximada de la biblioteca")}
     >
       <div>
-        <p className="eyebrow">{t("Valoració aproximada")}</p>
-        <p className="valuation-amount">
-          {formatMoney(valuation.totalCents, valuation.currency)}
-        </p>
+        <p className="page-eyebrow">{t("Valoració aproximada")}</p>
+        <p className="valuation-amount">{formatMoney(valuation.totalCents, valuation.currency)}</p>
         <p className="valuation-meta">
           {t("{valued} de {total} jocs físics valorats", {
             valued: valuation.valuedItems,
@@ -106,9 +104,7 @@ export function ValuationCard({ mode, slug, refreshKey }: Props) {
         </p>
       </div>
       <div className="valuation-side">
-        <span className="badge subtle">
-          {t("Preus CSV · {currency}", { currency: valuation.currency })}
-        </span>
+        <span className="badge">{t("Preus CSV · {currency}", { currency: valuation.currency })}</span>
         <p className="valuation-note">
           {valuation.updatedAt
             ? t("Preus del {date}", { date: formatDate(valuation.updatedAt) })

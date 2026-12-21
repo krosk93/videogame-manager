@@ -1,0 +1,83 @@
+@font-face {
+  font-family: "GameShelf Pixel";
+  src: url("/fonts/press-start-2p.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* Neo-retro arcade / arcade modern palette */
+  --color-bg: #080b14;
+  --color-bg-subtle: #0d1220;
+  --color-surface: #111827;
+  --color-surface-raised: #172136;
+  --color-text: #f4f7ff;
+  --color-text-muted: #a7b4d0;
+  --color-border: #26334f;
+  --color-border-strong: #3d4c73;
+  --color-accent-primary: #38e8ff;
+  --color-accent-secondary: #ff4fd8;
+  --color-accent-highlight: #ffd447;
+  --color-on-accent: #05070d;
+  --color-focus: #38e8ff;
+  --color-danger: #ff6b78;
+  --color-warning: #ffd447;
+  --color-success: #58e08a;
+  --color-decor-grid: rgba(56, 232, 255, 0.08);
+
+  /* Typography: pixel/display only in page/section titles, logo and HUD marks */
+  --font-pixel: "GameShelf Pixel", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-display: var(--font-pixel);
+  --font-body: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: clamp(1.25rem, 2.6vw, 1.9rem);
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 48px;
+
+  /* Shape and elevation */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+  --border-width: 1px;
+  --border-width-strong: 2px;
+  --shadow-1: 0 2px 0 rgba(0, 0, 0, 0.35);
+  --shadow-2: 0 14px 34px rgba(0, 0, 0, 0.5);
+  --glow-accent: 0 0 0 1px rgba(56, 232, 255, 0.3);
+
+  /* Motion */
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Layers */
+  --z-header: 20;
+  --z-overlay: 100;
+  --z-dialog: 110;
+  --z-toast: 130;
+  --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-focus);
+
+  /* CRT decoration, strictly bounded and never over content */
+  --scanline-opacity: 0.04;
+  --grid-opacity: 0.08;
+
+  /* Breakpoints documented: 480, 768, 1024, 1280px */
+}
